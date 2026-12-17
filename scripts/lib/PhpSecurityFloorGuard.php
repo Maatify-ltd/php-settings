@@ -29,6 +29,8 @@ final class PhpSecurityFloorGuard
 
     private const EXPECTED_STANDARD_ID = 'std-php-runtime-security';
     private const EXPECTED_STANDARD_VERSION = '1.0.0';
+    private const APPROVED_PHP86_PATCH = '8.6.0';
+    private const APPROVED_PHP86_EVIDENCE_SHA256 = 'bda74b4c90cef82e4ce3c794e77e237de5858bea5aadcda23c5b375b5d0ac1e5';
 
     /**
      * @return array{ok: bool, lines: list<string>, error: ?string}
@@ -87,7 +89,7 @@ final class PhpSecurityFloorGuard
         if ($major < 8 || ($major === 8 && $minor < 4)) {
             return $this->fail(
                 $lines,
-                sprintf('PHP %s is on an EOL or unsupported branch below PHP 8.4.', $phpVersion),
+                sprintf('PHP %s is below the package technical minimum PHP 8.4 (unsupported minor).', $phpVersion),
             );
         }
 
@@ -218,6 +220,17 @@ final class PhpSecurityFloorGuard
      */
     private function evaluatePhp86Evidence(string $phpVersion, string $evidencePath, array $lines): array
     {
+        if ($phpVersion !== self::APPROVED_PHP86_PATCH) {
+            return $this->fail(
+                $lines,
+                sprintf(
+                    'Installed PHP %s does not match the exact reviewed PHP 8.6 evidence patch %s. Re-verify official php.net advisories before qualifying.',
+                    $phpVersion,
+                    self::APPROVED_PHP86_PATCH,
+                ),
+            );
+        }
+
         if (!is_file($evidencePath)) {
             return $this->fail(
                 $lines,
@@ -231,6 +244,16 @@ final class PhpSecurityFloorGuard
         }
 
         $sha256 = hash('sha256', $raw);
+        if (!hash_equals(self::APPROVED_PHP86_EVIDENCE_SHA256, $sha256)) {
+            return $this->fail(
+                $lines,
+                sprintf(
+                    'Reviewed PHP 8.6 security evidence SHA-256 mismatch: expected %s, got %s.',
+                    self::APPROVED_PHP86_EVIDENCE_SHA256,
+                    $sha256,
+                ),
+            );
+        }
 
         try {
             $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);

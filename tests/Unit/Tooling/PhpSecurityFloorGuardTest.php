@@ -66,7 +66,7 @@ final class PhpSecurityFloorGuardTest extends TestCase
             'prerelease RC' => ['8.5.13RC1', 80513, 'prerelease or non-canonical'],
             'prerelease alpha' => ['8.6.0alpha1', 80600, 'prerelease or non-canonical'],
             'PHP_VERSION and PHP_VERSION_ID mismatch' => ['8.4.28', 80427, 'does not match PHP_VERSION_ID'],
-            'EOL branch 8.3' => ['8.3.37', 80337, 'EOL or unsupported branch'],
+            'below technical minimum / unsupported package minor 8.3' => ['8.3.37', 80337, 'below the package technical minimum PHP 8.4 (unsupported minor)'],
             'future minor without basis 8.7' => ['8.7.0', 80700, 'no canonical security floor'],
             '8.6 unreviewed newer patch 8.6.1' => ['8.6.1', 80601, 'does not match the exact reviewed PHP 8.6 evidence patch 8.6.0'],
         ];
@@ -103,7 +103,7 @@ final class PhpSecurityFloorGuardTest extends TestCase
             file_put_contents($tmp, '{not valid json');
             $corrupt = $this->guard->evaluate('8.6.0', 80600, $this->repoRoot, $tmp);
             self::assertFalse($corrupt['ok']);
-            self::assertStringContainsString('invalid JSON', (string) $corrupt['error']);
+            self::assertStringContainsString('SHA-256 mismatch', (string) $corrupt['error']);
 
             $mismatched = json_encode([
                 'reviewed_on' => '2026-12-17',
@@ -119,7 +119,77 @@ final class PhpSecurityFloorGuardTest extends TestCase
 
             $advisoryHit = $this->guard->evaluate('8.6.0', 80600, $this->repoRoot, $tmp);
             self::assertFalse($advisoryHit['ok']);
-            self::assertStringContainsString('references 8.6', (string) $advisoryHit['error']);
+            self::assertStringContainsString('SHA-256 mismatch', (string) $advisoryHit['error']);
+        } finally {
+            @unlink($tmp);
+        }
+    }
+
+    public function testPhp86FailsClosedOnStructurallyValidEmptyEvidence(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'maatify-php86-empty-');
+        self::assertIsString($tmp);
+
+        try {
+            $empty = json_encode([
+                'reviewed_on' => '2026-12-05',
+                'php_version' => '8.6.0',
+                'release_date' => '2026-11-19',
+                'advisory_count' => 0,
+                'range_count' => 0,
+                'advisories' => [],
+            ], JSON_THROW_ON_ERROR);
+            file_put_contents($tmp, $empty);
+
+            $result = $this->guard->evaluate('8.6.0', 80600, $this->repoRoot, $tmp);
+            self::assertFalse($result['ok'], 'A structurally valid empty evidence file must be rejected.');
+            self::assertStringContainsString('SHA-256 mismatch', (string) $result['error']);
+        } finally {
+            @unlink($tmp);
+        }
+    }
+
+    public function testPhp86FailsClosedWhenAdvisoryDeletedAndCountersReconciled(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'maatify-php86-trunc-');
+        self::assertIsString($tmp);
+
+        try {
+            $raw = file_get_contents($this->repoRoot . '/docs/verification/php-8.6-security.json');
+            self::assertIsString($raw);
+            /** @var array{advisories: list<array{ranges: list<string>}>, advisory_count: int, range_count: int} $data */
+            $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+
+            $removed = array_pop($data['advisories']);
+            self::assertIsArray($removed);
+            $data['advisory_count'] = count($data['advisories']);
+            $data['range_count'] -= count($removed['ranges']);
+
+            file_put_contents($tmp, json_encode($data, JSON_THROW_ON_ERROR));
+
+            $result = $this->guard->evaluate('8.6.0', 80600, $this->repoRoot, $tmp);
+            self::assertFalse($result['ok'], 'Deleting an advisory and reconciling counts must be rejected.');
+            self::assertStringContainsString('SHA-256 mismatch', (string) $result['error']);
+        } finally {
+            @unlink($tmp);
+        }
+    }
+
+    public function testPhp86FailsClosedWhenEvidenceVersionSubstitutedTo861(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'maatify-php86-sub-');
+        self::assertIsString($tmp);
+
+        try {
+            $raw = file_get_contents($this->repoRoot . '/docs/verification/php-8.6-security.json');
+            self::assertIsString($raw);
+            $substituted = str_replace('"php_version": "8.6.0"', '"php_version": "8.6.1"', $raw);
+            self::assertNotSame($raw, $substituted);
+            file_put_contents($tmp, $substituted);
+
+            $result = $this->guard->evaluate('8.6.1', 80601, $this->repoRoot, $tmp);
+            self::assertFalse($result['ok'], 'Substituting php_version to 8.6.1 in the evidence file must be rejected.');
+            self::assertStringContainsString('8.6.0', (string) $result['error']);
         } finally {
             @unlink($tmp);
         }
@@ -127,12 +197,58 @@ final class PhpSecurityFloorGuardTest extends TestCase
 
     public function testCliScriptRunsWithoutVendorAndPassesOnQualifiedInterpreter(): void
     {
-        $result = ProcessRunner::run([PHP_BINARY, $this->repoRoot . '/scripts/verify-php-floor.php'], $this->repoRoot, []);
+        $fixture = sys_get_temp_dir() . '/maatify-php-floor-vendorless-' . bin2hex(random_bytes(6));
+        $files = [
+            'scripts/verify-php-floor.php',
+            'scripts/lib/PhpSecurityFloorGuard.php',
+            'docs/php-engineering-standards/STANDARDS_MANIFEST.md',
+            'docs/php-engineering-standards/standards/php/PHP_RUNTIME_SECURITY_STANDARD.md',
+            'docs/verification/php-8.6-security.json',
+        ];
 
-        self::assertSame(0, $result['status'], $result['stderr']);
-        self::assertStringContainsString('Installed PHP ' . PHP_VERSION, $result['stdout']);
-        self::assertStringContainsString('std-php-runtime-security 1.0.0', $result['stdout']);
-        self::assertStringContainsString('8e44983ec6bdb63f53769f79ce137a1c530cad61', $result['stdout']);
-        self::assertStringContainsString('Outcome: PASS', $result['stdout']);
+        try {
+            foreach ($files as $relative) {
+                $target = $fixture . '/' . $relative;
+                $dir = dirname($target);
+                if (!is_dir($dir)) {
+                    mkdir($dir, 0777, true);
+                }
+                self::assertTrue(copy($this->repoRoot . '/' . $relative, $target), 'Failed to copy ' . $relative);
+            }
+
+            self::assertDirectoryDoesNotExist($fixture . '/vendor');
+            self::assertFileDoesNotExist($fixture . '/composer.json');
+
+            $result = ProcessRunner::run([PHP_BINARY, $fixture . '/scripts/verify-php-floor.php'], $fixture, []);
+
+            self::assertSame(0, $result['status'], $result['stderr']);
+            self::assertStringContainsString('Installed PHP ' . PHP_VERSION, $result['stdout']);
+            self::assertStringContainsString('std-php-runtime-security 1.0.0', $result['stdout']);
+            self::assertStringContainsString('8e44983ec6bdb63f53769f79ce137a1c530cad61', $result['stdout']);
+            self::assertStringContainsString('Outcome: PASS', $result['stdout']);
+        } finally {
+            self::removeDirectory($fixture);
+        }
+    }
+
+    private static function removeDirectory(string $path): void
+    {
+        if (!is_dir($path)) {
+            return;
+        }
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST,
+        );
+        foreach ($iterator as $entry) {
+            if ($entry instanceof \SplFileInfo) {
+                if ($entry->isDir()) {
+                    @rmdir($entry->getPathname());
+                } else {
+                    @unlink($entry->getPathname());
+                }
+            }
+        }
+        @rmdir($path);
     }
 }

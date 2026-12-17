@@ -115,7 +115,9 @@ PHPStan level `max` (no baseline, no ignored errors) over `src`, `tests`, `scrip
 
 ## Development
 
-These commands run from the package root after `composer install`. The Integration suite, the Consumer Verification Harness and the example smoke run need Docker with the Compose plugin; the Unit suite and the static checks do not.
+Full development and CI verification runs from a complete Git checkout of this repository (distributed package archives exclude repository governance assets via `.gitattributes`, so governance-dependent checks such as `scripts/verify-php-floor.php` and `StandardsAdoptionTest` apply to the Git checkout rather than consumer installations).
+
+In a qualifying local run, execute the vendor-independent PHP runtime security guard (`php scripts/verify-php-floor.php`) and Composer capability check (`scripts/verify-composer-capability.sh`) **before** resolving dependencies (`composer update` / `composer install`), then run the Composer verification scripts below from the package root. The Integration suite, the Consumer Verification Harness and the example smoke run need Docker with the Compose plugin; the Unit suite and the static checks do not.
 
 | Command | What it verifies |
 |---|---|

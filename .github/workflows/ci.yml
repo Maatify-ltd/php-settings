@@ -1,9 +1,11 @@
 # Standalone verification for maatify/php-settings (CI_WORKFLOW_STANDARD 10.2.0).
 #
-# This workflow lives inside the package so it travels with it: at the root of
-# the extracted repository it is picked up as-is. Every job calls the package's
-# own entry points (documented in README "Development"), so a developer can run
-# the same verification locally.
+# Runs from a complete Git checkout of this standalone repository (including
+# its pinned governance assets, which are excluded from distributed consumer
+# archives via .gitattributes). Every job runs the vendor-independent PHP
+# security guard before Composer setup and calls the package's own entry points
+# (documented in README "Development"), so a developer can run the same
+# sequence locally from a Git checkout.
 name: CI
 
 on:

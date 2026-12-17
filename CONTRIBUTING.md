@@ -6,7 +6,11 @@ Contribute reproducible bug reports, documentation corrections, test coverage, o
 
 ## Local verification
 
+Run full local verification from a complete Git checkout of this repository (distributed consumer archives exclude repository governance assets via `.gitattributes`). Run the vendor-independent PHP security guard and Composer capability check before resolving dependencies:
+
 ```bash
+php scripts/verify-php-floor.php
+scripts/verify-composer-capability.sh
 composer update --no-interaction --prefer-dist --no-progress
 composer validate --strict
 composer check:static
