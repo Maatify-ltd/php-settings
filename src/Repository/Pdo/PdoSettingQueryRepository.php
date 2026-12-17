@@ -81,11 +81,9 @@ final class PdoSettingQueryRepository implements SettingQueryRepositoryInterface
 
         /** @var mixed $row */
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        if ($row === false) {
-            if ($this->hasStatementError($stmt)) {
-                throw SettingsStorageException::statementFailed('findByKey', 'fetch');
-            }
+        $this->assertStatementSucceeded($stmt, 'findByKey', 'fetch');
 
+        if ($row === false) {
             return null;
         }
 
@@ -218,9 +216,7 @@ final class PdoSettingQueryRepository implements SettingQueryRepositoryInterface
         }
 
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        if ($this->hasStatementError($stmt)) {
-            throw SettingsStorageException::statementFailed('listAsKeyValue', 'fetchAll');
-        }
+        $this->assertStatementSucceeded($stmt, 'listAsKeyValue', 'fetchAll');
 
         $result = [];
         foreach ($rows as $row) {
@@ -249,10 +245,10 @@ final class PdoSettingQueryRepository implements SettingQueryRepositoryInterface
         }
     }
 
-    private function hasStatementError(PDOStatement $stmt): bool
+    private function assertStatementSucceeded(PDOStatement $stmt, string $operation, string $stage): void
     {
-        $code = (string) $stmt->errorCode();
-
-        return $code !== '' && $code !== '00000';
+        if ($stmt->errorCode() !== '00000') {
+            throw SettingsStorageException::statementFailed($operation, $stage);
+        }
     }
 }

@@ -147,10 +147,10 @@ Caller input (key or page / perPage / globalSearch / columnFilters)
 | Key does not exist (successful empty read) | `SettingsNotFoundException` (`getValue*`/`getByKey`) or `null` (`findByKey`) | `SettingsExceptionInterface` (404) | Returns `$default` |
 | `list()` with `$page < 1` or `$perPage < 1` | `SettingsInvalidArgumentException` | `SettingsExceptionInterface` (400) | N/A |
 | PDO connection not in `PDO::ERRMODE_EXCEPTION` (or unverifiable) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_PDO_ERROR_MODE_REQUIRED` (500) | Never falls back; propagates |
-| Non-throwing PDO statement failure (`prepare`/`execute`/`query`/`fetch`/`fetchAll`) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_STORAGE_READ_FAILED` (500) | Never falls back; propagates |
-| Malformed stored row (missing column, invalid `id` or `is_admin_editable`, wrong column type) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_STORAGE_MALFORMED_ROW` (500) | Never falls back; propagates |
+| Non-throwing PDO statement failure or unconfirmed SQLSTATE (`!== '00000'`) on direct reads (`findByKey`, `listAsKeyValue`) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_STORAGE_READ_FAILED` (500) | Never falls back; propagates |
+| Malformed stored row in direct reads or `list()` settings mapper (missing column, invalid `id` or `is_admin_editable`, wrong column type) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_STORAGE_MALFORMED_ROW` (500) | Never falls back; propagates |
 | Database driver error in `PDO::ERRMODE_EXCEPTION` | `\PDOException` (unchanged) | Not `SettingsExceptionInterface` | Never falls back; propagates |
-| Shared paginator execution or result invariant failure | `PaginationExecutionException` (unchanged) | Not `SettingsExceptionInterface` | N/A |
+| Statement or result failure managed by `PdoPaginator` inside `list()` | `PaginationExecutionException` (unchanged; follows shared [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) contract) | Not `SettingsExceptionInterface` | N/A |
 | Column filter passed to `InMemorySettingQueryRepository::list()` | `\LogicException` (unchanged) | Not `SettingsExceptionInterface` | N/A |
 
 ## Security and trust boundaries

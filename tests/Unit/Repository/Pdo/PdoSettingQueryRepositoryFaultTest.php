@@ -118,6 +118,58 @@ final class PdoSettingQueryRepositoryFaultTest extends TestCase
         }
     }
 
+    /** @return array<string, array{string|null}> */
+    public static function unconfirmedSqlStates(): array
+    {
+        return [
+            'null_sqlstate' => [null],
+            'empty_sqlstate' => [''],
+        ];
+    }
+
+    #[DataProvider('unconfirmedSqlStates')]
+    public function testFindByKeyFailsClosedWhenFetchReturnsFalseWithUnconfirmedSqlState(?string $errorCode): void
+    {
+        $stmt = new FaultInjectingStatement(executeReturn: true, fetchReturn: false, errorCode: $errorCode);
+        $pdo = new FaultInjectingPdo(PDO::ERRMODE_EXCEPTION, prepareReturn: $stmt);
+        $repo = new PdoSettingQueryRepository($pdo);
+        $service = new SettingValueService($repo);
+
+        try {
+            $service->getOrDefault('maintenance', 'fallback');
+            self::fail('False fetch without SQLSTATE 00000 must not fall back to default.');
+        } catch (SettingsStorageException $e) {
+            self::assertSame(SettingsStorageErrorCodeEnum::READ_EXECUTION_FAILED, $e->getErrorCode());
+        }
+    }
+
+    public function testFindByKeyFailsClosedWhenValidRowHasErrorSqlState(): void
+    {
+        $stmt = new FaultInjectingStatement(
+            executeReturn: true,
+            fetchReturn: [
+                'id' => 1,
+                'setting_key' => 'maintenance',
+                'setting_value' => '0',
+                'value_type' => 'bool',
+                'is_admin_editable' => 1,
+                'admin_note' => null,
+                'created_at' => '2026-01-01 00:00:00',
+                'updated_at' => '2026-01-01 00:00:00',
+            ],
+            errorCode: 'HY000',
+        );
+        $pdo = new FaultInjectingPdo(PDO::ERRMODE_EXCEPTION, prepareReturn: $stmt);
+        $repo = new PdoSettingQueryRepository($pdo);
+
+        try {
+            $repo->findByKey('maintenance');
+            self::fail('A row returned with non-success SQLSTATE must not succeed.');
+        } catch (SettingsStorageException $e) {
+            self::assertSame(SettingsStorageErrorCodeEnum::READ_EXECUTION_FAILED, $e->getErrorCode());
+        }
+    }
+
     public function testFindByKeyReturnsNullOnlyOnSuccessfulEmptyFetch(): void
     {
         $stmt = new FaultInjectingStatement(executeReturn: true, fetchReturn: false, errorCode: '00000');
@@ -270,6 +322,57 @@ final class PdoSettingQueryRepositoryFaultTest extends TestCase
         } catch (SettingsStorageException $e) {
             self::assertSame(SettingsStorageErrorCodeEnum::READ_EXECUTION_FAILED, $e->getErrorCode());
         }
+    }
+
+    #[DataProvider('unconfirmedSqlStates')]
+    public function testListAsKeyValueFailsClosedWhenEmptyFetchAllHasUnconfirmedSqlState(?string $errorCode): void
+    {
+        $stmt = new FaultInjectingStatement(fetchAllReturn: [], errorCode: $errorCode);
+        $pdo = new FaultInjectingPdo(PDO::ERRMODE_EXCEPTION, queryReturn: $stmt);
+        $repo = new PdoSettingQueryRepository($pdo);
+
+        try {
+            $repo->listAsKeyValue();
+            self::fail('Empty fetchAll without SQLSTATE 00000 must not return an empty map.');
+        } catch (SettingsStorageException $e) {
+            self::assertSame(SettingsStorageErrorCodeEnum::READ_EXECUTION_FAILED, $e->getErrorCode());
+        }
+    }
+
+    public function testListAsKeyValueFailsClosedWhenNonEmptyFetchAllHasErrorSqlState(): void
+    {
+        $stmt = new FaultInjectingStatement(
+            fetchAllReturn: [
+                ['setting_key' => 'maintenance', 'setting_value' => '0'],
+            ],
+            errorCode: 'HY000',
+        );
+        $pdo = new FaultInjectingPdo(PDO::ERRMODE_EXCEPTION, queryReturn: $stmt);
+        $repo = new PdoSettingQueryRepository($pdo);
+
+        try {
+            $repo->listAsKeyValue();
+            self::fail('Non-empty fetchAll with non-success SQLSTATE must not return a map.');
+        } catch (SettingsStorageException $e) {
+            self::assertSame(SettingsStorageErrorCodeEnum::READ_EXECUTION_FAILED, $e->getErrorCode());
+        }
+    }
+
+    public function testListAsKeyValueReturnsEmptyAndNonEmptyMapsWithSuccessSqlState(): void
+    {
+        $emptyStmt = new FaultInjectingStatement(fetchAllReturn: [], errorCode: '00000');
+        $emptyRepo = new PdoSettingQueryRepository(new FaultInjectingPdo(PDO::ERRMODE_EXCEPTION, queryReturn: $emptyStmt));
+        self::assertSame([], $emptyRepo->listAsKeyValue());
+
+        $populatedStmt = new FaultInjectingStatement(
+            fetchAllReturn: [
+                ['setting_key' => 'maintenance', 'setting_value' => '0'],
+                ['setting_key' => 'page_size', 'setting_value' => '25'],
+            ],
+            errorCode: '00000',
+        );
+        $populatedRepo = new PdoSettingQueryRepository(new FaultInjectingPdo(PDO::ERRMODE_EXCEPTION, queryReturn: $populatedStmt));
+        self::assertSame(['maintenance' => '0', 'page_size' => '25'], $populatedRepo->listAsKeyValue());
     }
 
     public function testListAsKeyValueRejectsMalformedRowInsteadOfSkipping(): void

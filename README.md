@@ -93,7 +93,7 @@ The complete inventory and the stable behavioral contract are in the [Package Re
 
 ## Exception and Error Propagation
 
-The package raises `SettingsNotFoundException` (HTTP 404 semantics), `SettingsInvalidArgumentException` (400 semantics, including pagination `$page < 1` or `$perPage < 1`), and `SettingsStorageException` (500 system semantics with settings-owned `SettingsStorageErrorCodeEnum` codes for non-`PDO::ERRMODE_EXCEPTION` connections, non-throwing statement failures, and malformed stored rows), all implementing `SettingsExceptionInterface`. Database driver failures surface as `PDOException` unchanged, and shared pagination failures from `maatify/php-persistence` surface as their original exceptions unchanged; storage failures never fall back to `getOrDefault*` defaults.
+The package raises `SettingsNotFoundException` (HTTP 404 semantics), `SettingsInvalidArgumentException` (400 semantics, including pagination `$page < 1` or `$perPage < 1`), and `SettingsStorageException` (500 system semantics with settings-owned `SettingsStorageErrorCodeEnum` codes for non-`PDO::ERRMODE_EXCEPTION` connections, non-throwing statement or unconfirmed SQLSTATE failures in direct `findByKey()`/`listAsKeyValue()` reads, and malformed stored rows hydrated by the settings mapper in direct reads or `list()`), all implementing `SettingsExceptionInterface`. Database driver failures surface as `PDOException` unchanged, and statement or result failures managed by `PdoPaginator` inside `list()` surface as their original `maatify/php-persistence` exceptions (such as `PaginationExecutionException`) unchanged; storage failures never fall back to `getOrDefault*` defaults.
 
 ## Security and Trust Boundaries
 

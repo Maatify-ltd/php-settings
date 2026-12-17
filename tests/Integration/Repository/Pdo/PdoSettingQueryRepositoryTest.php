@@ -172,6 +172,14 @@ final class PdoSettingQueryRepositoryTest extends MariaDbTestCase
         self::assertSame('MyApp', $result['app_name']);
     }
 
+    public function testEmptyTableReturnsEmptyKeyValueMapAndNullOnFindByKey(): void
+    {
+        $this->pdo->exec('DELETE FROM `maa_settings_settings`');
+
+        self::assertSame([], $this->repository->listAsKeyValue());
+        self::assertNull($this->repository->findByKey('maintenance'));
+    }
+
     public function testKeyLookupIsCaseInsensitiveUnderTheShippedCollation(): void
     {
         self::assertSame('maintenance', $this->repository->findByKey('MAINTENANCE')?->settingKey);
