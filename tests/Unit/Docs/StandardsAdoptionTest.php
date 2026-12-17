@@ -20,7 +20,7 @@ final class StandardsAdoptionTest extends TestCase
     {
         $rows = self::tableRows(self::manifest(), 'Resolved Applicable Standards Set');
 
-        self::assertCount(11, $rows);
+        self::assertCount(13, $rows);
         foreach ($rows as $row) {
             $id = trim($row[0], '` ');
             $version = trim($row[1], '` ');
@@ -69,6 +69,11 @@ final class StandardsAdoptionTest extends TestCase
         sort($unresolved);
 
         $documentedNonFindings = [
+            'standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md -> docs/decisions/reservation-revision.md',
+            'standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md -> docs/decisions/snapshot-cursor.md',
+            'standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md -> docs/releases/1.4.0.md',
+            'standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md -> docs/reservation-revision.md',
+            'standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md -> docs/snapshot-cursor.md',
             'standards/packages/LIBRARY_PRESENTATION_STANDARD.md -> CHANGELOG.md',
             'standards/packages/LIBRARY_PRESENTATION_STANDARD.md -> LICENSE',
             'standards/packages/LIBRARY_PRESENTATION_STANDARD.md -> README.md',
@@ -83,6 +88,23 @@ final class StandardsAdoptionTest extends TestCase
             $unresolved,
             'Only the non-findings documented in the manifest may be unresolved.',
         );
+    }
+
+    public function testPinnedOperationalAssetsExistAndMatchRecordedSha256Hashes(): void
+    {
+        $rows = self::tableRows(self::manifest(), 'Pinned Operational Assets Set');
+
+        self::assertCount(23, $rows);
+        foreach ($rows as $row) {
+            self::assertCount(4, $row);
+            $kind = trim($row[0], '` ');
+            $localPath = trim($row[2], '` ');
+            $sha256 = trim($row[3], '` ');
+
+            self::assertContains($kind, ['skill', 'provider-adapter', 'deterministic-helper'], $localPath);
+            self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $sha256, $localPath);
+            self::assertSame($sha256, hash('sha256', self::read($localPath)), $localPath);
+        }
     }
 
     public function testTheDecisionIndexListsEveryDecisionRecordAsActiveWithTheMatchingId(): void
@@ -156,7 +178,7 @@ final class StandardsAdoptionTest extends TestCase
                 continue;
             }
             $cells = array_map('trim', explode('|', trim($line, '| ')));
-            if ($cells[0] === 'Standard ID') {
+            if ($cells[0] === 'Standard ID' || $cells[0] === 'Kind') {
                 continue;
             }
             $rows[] = $cells;

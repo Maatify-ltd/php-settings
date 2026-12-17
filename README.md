@@ -35,7 +35,7 @@ Framework-agnostic PHP library for typed application runtime settings on MySQL/M
 
 ## Installation
 
-`maatify/php-settings` is not published to a Composer registry yet; the first release is prepared as the release candidate `1.0.0-rc.1`. Until it is published there is no registry install command to run, and the package is consumed from source by the application that carries it.
+`maatify/php-settings` is not published to a Composer registry yet; the first release is prepared as the release candidate `1.0.0-rc.1`. Until it is published there is no registry install command to run, and the package is available for consumption from source in this standalone repository.
 
 Install the schema once into your database. The package ships no seed rows: your application inserts the keys it needs.
 
@@ -137,7 +137,7 @@ These commands run from the package root after `composer install`. The Integrati
 
 ### CI
 
-`.github/workflows/ci.yml` (standalone, pinned actions, least privilege) runs the same entry points: `Quality` (validate, resolve, platform check, `composer audit --abandoned=fail` on Composer 2.10+, `composer check:static`), `Workflow lint`, `Tests` on PHP 8.4 (latest and lowest dependencies) and PHP 8.5 (unit, Integration, Consumer Harness and example smoke run, each job verifying the installed PHP patch floor first), and the stable `Package CI gate` that branch protection should require. While the package lives inside the Athar repository, the Host runs the same package entry points as part of its own `composer check:all` (`docker/ci/check-settings-package.sh`).
+`.github/workflows/ci.yml` (standalone, pinned actions, least privilege) runs the same entry points: `Quality` (validate, resolve, platform check, `composer audit --abandoned=fail` on Composer 2.10+, `composer check:static`), `Workflow lint`, `Tests` on PHP 8.4 (latest and lowest dependencies) and PHP 8.5 (unit, Integration, Consumer Harness and example smoke run, each job verifying the installed PHP patch floor first), and the stable `Package CI gate` that branch protection should require.
 
 ## License
 
