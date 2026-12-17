@@ -32,6 +32,7 @@ Framework-agnostic PHP library for typed application runtime settings on MySQL/M
 - PHP `^8.4` (`composer.json` technical compatibility constraint) with `ext-pdo` and `ext-pdo_mysql`. Verified in CI on PHP 8.4, 8.5, and 8.6 (latest stable patches meeting the pinned runtime security policy); future PHP 8 minors are forward-eligible in Composer but are not claimed as verified-supported until tested in CI.
 - A MySQL-protocol database through PDO. The package is verified on MariaDB 11.8; other MySQL or MariaDB versions are not verified by this repository's gates.
 - `maatify/exceptions` `^1.0`
+- [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) `^1.1`
 
 ## Installation
 
@@ -78,7 +79,7 @@ See the [Usage Guide](docs/guides/USAGE_GUIDE.md) for the walkthroughs and the [
 | `Repository\SettingQueryRepositoryInterface`, `Repository\SettingCommandRepositoryInterface` and the `Repository\Pdo\*` implementations | Storage contracts and the PDO implementation |
 | `DTO\SettingDTO`, `DTO\SettingListItemDTO`, `DTO\SettingCollectionDTO` | Read models |
 | `Enum\SettingValueTypeEnum` | The built-in value types |
-| `Exception\SettingsNotFoundException`, `Exception\SettingsInvalidArgumentException`, `Exception\SettingsExceptionInterface` | The package's domain failures |
+| `Exception\SettingsNotFoundException`, `Exception\SettingsInvalidArgumentException`, `Exception\SettingsStorageException`, `Exception\SettingsStorageErrorCodeEnum`, `Exception\SettingsExceptionInterface` | The package's exceptions and storage error codes |
 | `Testing\InMemorySettingValueService`, `Testing\InMemorySettingQueryRepository` | Test aids for consumers; not runtime components |
 
 The complete inventory and the stable behavioral contract are in the [Package Reference](SETTINGS_PACKAGE_REFERENCE.md).
@@ -92,7 +93,7 @@ The complete inventory and the stable behavioral contract are in the [Package Re
 
 ## Exception and Error Propagation
 
-The package raises `SettingsNotFoundException` (HTTP 404 semantics) and `SettingsInvalidArgumentException` (400 semantics), both implementing `SettingsExceptionInterface`. Database failures surface as `PDOException` when the connection uses exception mode; they are not wrapped. A `RuntimeException` is raised by the PDO query repository when a statement fails on a connection that does not throw.
+The package raises `SettingsNotFoundException` (HTTP 404 semantics), `SettingsInvalidArgumentException` (400 semantics, including pagination `$page < 1` or `$perPage < 1`), and `SettingsStorageException` (500 system semantics with settings-owned `SettingsStorageErrorCodeEnum` codes for non-`PDO::ERRMODE_EXCEPTION` connections, non-throwing statement failures, and malformed stored rows), all implementing `SettingsExceptionInterface`. Database driver failures surface as `PDOException` unchanged, and shared pagination failures from `maatify/php-persistence` surface as their original exceptions unchanged; storage failures never fall back to `getOrDefault*` defaults.
 
 ## Security and Trust Boundaries
 
