@@ -2,11 +2,13 @@
 
 Before planning, execution, or review, read the [AI Collaboration Workflow](docs/php-engineering-standards/standards/ai/AI_COLLABORATION_WORKFLOW_AR.md) in full.
 
-For the applicable standards and completed adoption state, use [STANDARDS_MANIFEST.md](docs/php-engineering-standards/STANDARDS_MANIFEST.md). Adoption, upgrade, or manifest validation must follow the locally pinned [Standards Adoption Standard](docs/php-engineering-standards/standards/STANDARDS_ADOPTION_STANDARD_AR.md).
+For the applicable standards, pinned operational assets, and completed adoption state, use [STANDARDS_MANIFEST.md](docs/php-engineering-standards/STANDARDS_MANIFEST.md). Normal engineering tasks reconcile locally from the manifest and pinned standards/assets without upstream access ([Standards Adoption Standard §10.1](docs/php-engineering-standards/standards/STANDARDS_ADOPTION_STANDARD_AR.md)); Adoption, Upgrade, or Manifest Validation must follow [Standards Adoption Standard §10.2](docs/php-engineering-standards/standards/STANDARDS_ADOPTION_STANDARD_AR.md).
+
+Select applicable operational Skills only from the locally pinned paths recorded in `Pinned Operational Assets Set` of [STANDARDS_MANIFEST.md](docs/php-engineering-standards/STANDARDS_MANIFEST.md), starting with [maatify-standards-context-lifecycle](.agents/skills/maatify-standards-context-lifecycle/SKILL.md) (with link-only Claude adapters under `.claude/skills/` and the deterministic helper at `.agents/helpers/maatify-governance-context.php`).
 
 Durable engineering decisions are discovered through the [Decision Index](docs/decisions/DECISIONS_INDEX.md); read the active decisions that apply before changing a concern they cover.
 
-This package is developed as an independent library even while it lives inside the Athar platform repository: it must build and verify with no Host file (copy this directory elsewhere, run `composer install`, then `composer check:static`, `composer test`, `composer verify:consumer`; see the README "Development" section). It must not depend on Host code, Host configuration or Host data, and Host-specific seeds, wiring and migrations belong to the Host.
+This repository is an independent Composer library: it must build and verify standalone with no Host file (`composer install`, then `composer check:static`, `composer test`, `composer verify:consumer`; see [README — Development](README.md#development)). It must not depend on Host code, Host configuration or Host data, and Host-specific seeds, wiring and migrations belong to the consuming Host.
 
 Project-specific rules or approved exceptions belong in this file. None are currently recorded.
 
