@@ -8,7 +8,7 @@ Use it when your application needs a small set of runtime values that operators 
 
 ## Requirements
 
-- PHP `>=8.4.27 <8.5.0 || >=8.5.12 <8.6.0` with `ext-pdo` and `ext-pdo_mysql`
+- PHP `^8.4` (`composer.json` technical compatibility constraint; verified in CI on PHP 8.4, 8.5, and 8.6) with `ext-pdo` and `ext-pdo_mysql`
 - A MySQL-protocol database through PDO (verified on MariaDB 11.8) and a connection that uses `PDO::ERRMODE_EXCEPTION`
 - `maatify/exceptions` `^1.0`
 - The schema installed once: `mysql your_database < schema/settings.sql`

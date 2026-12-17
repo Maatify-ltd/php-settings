@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Consumer Verification Harness for maatify/php-settings.
 #
-# Builds a clean consumer project OUTSIDE the repository, installs the package
-# artifact root through Composer (path repository, copied, production
-# dependencies only, authoritative classmap), and runs a realistic workflow
-# through the public API against the real database. It never requires src/
-# directly and never uses the package's autoload-dev or test bootstrap.
+# Builds a clean, independent consumer project OUTSIDE the repository, installs
+# the package artifact root through Composer (path repository, copied,
+# production dependencies only, authoritative classmap, independent
+# dependency-policy config), verifies actual platform requirements and audits
+# the no-dev graph, and runs a realistic workflow through the public API
+# against the real database. It never requires src/ directly and never uses the
+# package's autoload-dev or test bootstrap.
 #
 # Expects the SETTINGS_INTEGRATION_DB_* variables from scripts/with-integration-db.sh.
 set -euo pipefail
@@ -20,6 +22,8 @@ elif [ "$#" -ne 0 ]; then
     echo "Usage: $0 [--resolve-lock /absolute/output.lock]" >&2
     exit 64
 fi
+
+"$root/scripts/verify-composer-capability.sh"
 
 consumer_run() {
     local work="$1"
@@ -37,9 +41,27 @@ consumer_run() {
         { "type": "path", "url": "../artifact", "options": { "symlink": false } }
     ],
     "require": { "maatify/php-settings": "*@dev" },
-    "minimum-stability": "dev",
+    "minimum-stability": "stable",
     "prefer-stable": true,
-    "config": { "classmap-authoritative": true, "allow-plugins": false }
+    "config": {
+        "classmap-authoritative": true,
+        "allow-plugins": false,
+        "policy": {
+            "advisories": {
+                "block": true,
+                "audit": "fail"
+            },
+            "malware": {
+                "block": true,
+                "block-scope": "all",
+                "audit": "fail"
+            },
+            "abandoned": {
+                "block": false,
+                "audit": "fail"
+            }
+        }
+    }
 }
 JSON
     cp "$root/tests/Consumer/consumer.php" "$work/consumer/consumer.php"
@@ -55,6 +77,8 @@ JSON
         composer validate --check-lock --no-check-publish
     fi
     composer install --no-dev --no-interaction --no-progress --prefer-dist
+    composer check-platform-reqs --no-dev
+    composer audit --no-dev --no-interaction --abandoned=fail
     php consumer.php
 }
 

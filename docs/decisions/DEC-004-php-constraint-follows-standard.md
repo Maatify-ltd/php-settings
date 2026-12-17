@@ -61,3 +61,16 @@ This rationale contains only what the Owner stated and facts that can be verifie
 ## Boundaries & Non-Goals
 
 This decision is confined to the concern named in its scope. It does not decide release publication, version numbers or any other concern, and it does not change a runtime contract by itself.
+
+---
+
+## Reconciliation Note (2026-12-17)
+
+The Owner-approved decision above (**«التزم باللي الاستادرد بيقوله متشتغلش مع الاستاندرد المحلي.»**) remains `ACTIVE` and unchanged in intent: `composer.json` follows the central Maatify standard literally rather than a Host-local standard.
+
+At the time `DEC-004` was recorded (`2026-11-14`), the earlier central Composer Package Standard required encoding per-minor security patch floors (`8.4.27`, `8.5.12`) directly in `require.php`. Following the reviewed Standards Upgrade recorded in [`STANDARDS_MANIFEST.md`](../php-engineering-standards/STANDARDS_MANIFEST.md) (upstream commit `8e44983ec6bdb63f53769f79ce137a1c530cad61`), the current pinned central standards (`std-composer-package` `11.0.0` §15.1, `std-php-runtime-security` `1.0.0` §2, and `std-ci-workflow` `10.2.0` §7.1) separate public technical compatibility from interpreter security patch floors:
+
+- `composer.json` `require.php` declares the technical PHP compatibility constraint `^8.4` (with `config.platform.php` set to `8.4.0` and PHPStan `phpVersion: 80400`).
+- Canonical security patch floors (`8.4.28`, `8.5.13`) and reviewed Stable branch evidence (`8.6.0`) are enforced fail-closed by `scripts/verify-php-floor.php` before Composer installation and package checks, without narrowing `require.php`.
+
+The historical rationale and consequences above are preserved verbatim as the point-in-time record of the 2026-11-14 adoption state.

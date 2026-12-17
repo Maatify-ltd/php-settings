@@ -2,23 +2,24 @@
 
 declare(strict_types=1);
 
-// Verifies the ACTUAL installed interpreter patch against the minor's security
-// patch floor (CI_WORKFLOW_STANDARD 7.1) and records it. A matrix label or a
-// setup input is not evidence. Fails closed below the floor, on a minor
-// without a floor, or when the version cannot be determined.
+// Vendor-independent guard that verifies the ACTUAL installed PHP interpreter
+// against the locally pinned std-php-runtime-security 1.0.0 canonical patch
+// floors (8.4.28, 8.5.13) or reviewed exact-patch branch evidence (8.6.0).
+// Runs before Composer installation or package checks and performs no network
+// requests (CI_WORKFLOW_STANDARD 7.1, PHP_RUNTIME_SECURITY_STANDARD 1.0.0).
 
-$floors = [80400 => 80427, 80500 => 80512];
+require_once __DIR__ . '/lib/PhpSecurityFloorGuard.php';
 
-$minorBase = intdiv(PHP_VERSION_ID, 100) * 100;
-echo 'Installed PHP ' . PHP_VERSION . ' (PHP_VERSION_ID ' . PHP_VERSION_ID . ')' . PHP_EOL;
+use Maatify\Settings\Tooling\PhpSecurityFloorGuard;
 
-if (!isset($floors[$minorBase])) {
-    fwrite(STDERR, 'PHP minor ' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . ' has no declared floor and is outside the supported constraint.' . PHP_EOL);
-    exit(1);
-}
-if (PHP_VERSION_ID < $floors[$minorBase]) {
-    fwrite(STDERR, 'Installed PHP ' . PHP_VERSION . ' is below the patch floor of its minor.' . PHP_EOL);
-    exit(1);
+$guard = new PhpSecurityFloorGuard();
+$result = $guard->evaluate(PHP_VERSION, PHP_VERSION_ID, dirname(__DIR__));
+
+foreach ($result['lines'] as $line) {
+    echo $line . PHP_EOL;
 }
 
-echo 'Patch floor satisfied.' . PHP_EOL;
+if (!$result['ok']) {
+    fwrite(STDERR, ($result['error'] ?? 'PHP security floor guard failed.') . PHP_EOL);
+    exit(1);
+}
