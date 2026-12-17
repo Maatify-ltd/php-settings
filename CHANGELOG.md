@@ -18,4 +18,4 @@ First release candidate of the intended `1.0.0`. It is being prepared and is not
 - Exceptions: `SettingsNotFoundException` and `SettingsInvalidArgumentException` built on `maatify/exceptions`, marked by `SettingsExceptionInterface`.
 - Test support for consumers: `InMemorySettingValueService` and `InMemorySettingQueryRepository` in `Maatify\Settings\Testing`.
 - Documentation: README, Package Reference, Usage Guide, five runnable examples, `llms.txt`, security policy, contributing guide and code of conduct.
-- Verification: Unit and real-database Integration suites, a Consumer Verification Harness, example smoke execution, PHPStan level max, PHP-FIG PER Coding Style 3.1 verification and a standalone CI workflow.
+- Verification: Unit and real-database Integration suites, a Consumer Verification Harness, example smoke execution, PHPStan level max, non-risky PHP-CS-Fixer (`@PER-CS3x0`) formatting verification, a vendor-independent PHP runtime security guard, and a standalone CI workflow (PHP 8.4 latest/lowest, 8.5 latest, 8.6 latest).

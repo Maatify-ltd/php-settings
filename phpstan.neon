@@ -30,9 +30,9 @@ parameters:
 
     # -------------------------------------------------------------------------
     # PHP version
-    # Must match the minimum requirement declared in composer.json (8.4.27).
+    # Must match the technical minimum declared in composer.json (8.4.0).
     # -------------------------------------------------------------------------
-    phpVersion: 80427
+    phpVersion: 80400
 
     # -------------------------------------------------------------------------
     # Bootstrap

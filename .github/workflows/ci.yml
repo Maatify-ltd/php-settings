@@ -1,9 +1,11 @@
-# Standalone verification for maatify/php-settings (CI_WORKFLOW_STANDARD).
+# Standalone verification for maatify/php-settings (CI_WORKFLOW_STANDARD 10.2.0).
 #
-# This workflow lives inside the package so it travels with it: at the root of
-# the extracted repository it is picked up as-is. Every job calls the package's
-# own Composer entry points (documented in README "Development"), so a developer
-# can run the same verification locally.
+# Runs from a complete Git checkout of this standalone repository (including
+# its pinned governance assets, which are excluded from distributed consumer
+# archives via .gitattributes). Every job runs the vendor-independent PHP
+# security guard before Composer setup and calls the package's own entry points
+# (documented in README "Development"), so a developer can run the same
+# sequence locally from a Git checkout.
 name: CI
 
 on:
@@ -39,22 +41,28 @@ jobs:
         with:
           php-version: "8.4"
           extensions: ${{ env.PHP_EXTENSIONS }}
-          tools: composer:v2
+          tools: none
           coverage: none
 
-      - name: Verify PHP patch floor and Composer capability
+      - name: Verify PHP runtime security floor before Composer setup
+        run: php scripts/verify-php-floor.php
+
+      - name: Install pinned Composer 2.11.4 and verify capability
         run: |
-          php scripts/verify-php-floor.php
+          scripts/install-composer.sh
           scripts/verify-composer-capability.sh
 
-      - name: Validate and resolve dependencies (latest compatible)
+      - name: Validate and resolve latest compatible dependencies on effective actual PHP platform
         run: |
           composer validate --strict
-          composer update --prefer-dist --no-progress
+          composer config --unset platform.php
+          echo "Effective resolution platform: actual PHP $(php -r 'echo PHP_VERSION;')"
+          composer update --no-interaction --prefer-dist --no-progress
+          composer show --locked
           composer check-platform-reqs
 
       - name: Dependency-policy audit
-        run: composer audit --abandoned=fail
+        run: composer audit --no-interaction --abandoned=fail
 
       - name: Static checks (constraint boundary, syntax, whitespace, PHPStan max, code style)
         run: composer check:static
@@ -82,6 +90,7 @@ jobs:
           - { php: "8.4", dependencies: latest }
           - { php: "8.4", dependencies: lowest }
           - { php: "8.5", dependencies: latest }
+          - { php: "8.6", dependencies: latest }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -91,22 +100,36 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: ${{ env.PHP_EXTENSIONS }}
-          tools: composer:v2
+          tools: none
           coverage: none
 
-      - name: Verify the installed PHP patch floor
+      - name: Verify PHP runtime security floor before Composer setup
         run: php scripts/verify-php-floor.php
 
-      - name: Resolve dependencies
+      - name: Install pinned Composer 2.11.4 and verify capability
+        run: |
+          scripts/install-composer.sh
+          scripts/verify-composer-capability.sh
+
+      - name: Validate, resolve dependencies, and verify actual platform and audit
         env:
           DEPENDENCIES: ${{ matrix.dependencies }}
         run: |
+          composer validate --strict
           if [ "$DEPENDENCIES" = "lowest" ]; then
-            composer update --prefer-lowest --prefer-stable --prefer-dist --no-progress
+            echo "Effective resolution platform: config.platform.php=8.4.0 on actual PHP $(php -r 'echo PHP_VERSION;')"
+            composer update --prefer-lowest --prefer-stable --no-interaction --prefer-dist --no-progress
           else
-            composer update --prefer-dist --no-progress
+            composer config --unset platform.php
+            echo "Effective resolution platform: actual PHP $(php -r 'echo PHP_VERSION;')"
+            composer update --no-interaction --prefer-dist --no-progress
           fi
+          composer show --locked
           composer check-platform-reqs
+          composer audit --no-interaction --abandoned=fail
+
+      - name: Static analysis (PHPStan max on resolved graph)
+        run: composer analyse
 
       - name: Unit suite (no infrastructure)
         run: composer test:unit

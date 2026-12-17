@@ -37,7 +37,7 @@
         "ext-pdo": "*",
         "ext-pdo_mysql": "*",
         "maatify/exceptions": "^1.0",
-        "php": ">=8.4.27 <8.5.0 || >=8.5.12 <8.6.0"
+        "php": "^8.4"
     },
     "require-dev": {
         "composer/semver": "^3.4",
@@ -57,10 +57,7 @@
         ],
         "check:whitespace": "scripts/check-whitespace.sh",
         "format": "php-cs-fixer fix",
-        "format:check": [
-            "@php scripts/verify-per-cs-3-1.php",
-            "php-cs-fixer fix --dry-run --diff"
-        ],
+        "format:check": "php-cs-fixer fix --dry-run --diff",
         "lint:php": "scripts/lint-php.sh",
         "lint:workflows": "scripts/lint-workflows.sh .github/workflows",
         "test": [
@@ -79,7 +76,7 @@
         "optimize-autoloader": true,
         "sort-packages": true,
         "platform": {
-            "php": "8.4.27"
+            "php": "8.4.0"
         },
         "policy": {
             "advisories": {

@@ -1,12 +1,16 @@
 # Contributing to maatify/php-settings
 
-`maatify/php-settings` owns typed application runtime settings (stored string values with a declared type, guarded updates, list and search) backed by MySQL/MariaDB through PDO. Authorization, auditing, caching, configuration of which keys exist, and the application's own seed data belong to the Host. See the [Package Reference](SETTINGS_PACKAGE_REFERENCE.md) and the [active decisions](docs/decisions/DECISIONS_INDEX.md).
+`maatify/php-settings` owns typed application runtime settings (stored string values with a declared type, guarded updates, list and search) backed by MySQL/MariaDB through PDO. Authorization, auditing, caching, configuration of which keys exist, and the application's own seed data belong to the Host. See the [Package Reference](SETTINGS_PACKAGE_REFERENCE.md) and the [active decisions](https://github.com/Maatify-ltd/php-settings/blob/main/docs/decisions/DECISIONS_INDEX.md).
 
-Contribute reproducible bug reports, documentation corrections, test coverage, or changes within the package's approved scope. Discuss changes to architecture, public contracts, schema guarantees, or package boundaries before implementation and follow the decision process in [AGENTS.md](AGENTS.md).
+Contribute reproducible bug reports, documentation corrections, test coverage, or changes within the package's approved scope. Discuss changes to architecture, public contracts, schema guarantees, or package boundaries before implementation and follow the decision process in [AGENTS.md](https://github.com/Maatify-ltd/php-settings/blob/main/AGENTS.md).
 
 ## Local verification
 
+Run full local verification from a complete Git checkout of this repository (distributed consumer archives exclude repository governance assets via `.gitattributes`). Run the vendor-independent PHP security guard and Composer capability check before resolving dependencies:
+
 ```bash
+php scripts/verify-php-floor.php
+scripts/verify-composer-capability.sh
 composer update --no-interaction --prefer-dist --no-progress
 composer validate --strict
 composer check:static

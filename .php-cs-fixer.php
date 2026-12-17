@@ -5,13 +5,9 @@ declare(strict_types=1);
 use PhpCsFixer\Config;
 use PhpCsFixer\Finder;
 
-// Coding style baseline: PHP-FIG PER Coding Style 3.1 (std-php-coding-style).
-//
-// php-cs-fixer ships no @PER-CS3x1 set; its newest is @PER-CS3x0. The 3.0 set is
-// used as-is (no rule is disabled or overridden, so no inherited coverage is
-// removed) and the 3.1 deltas are verified by scripts/verify-per-cs-3-1.php,
-// which `composer format:check` runs together with this fixer. See
-// docs/verification/CODING_STYLE.md for the mapping.
+// Coding style baseline: non-risky PHP-FIG PER Coding Style preset supported
+// by PHP-CS-Fixer (std-php-coding-style 1.1.0). Both `composer format` and
+// `composer format:check` use this exact configuration.
 $finder = Finder::create()
     ->in([__DIR__ . '/src', __DIR__ . '/tests', __DIR__ . '/scripts', __DIR__ . '/examples'])
     ->append([__FILE__])

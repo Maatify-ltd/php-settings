@@ -8,7 +8,7 @@
   <img alt="Maatify.dev" src="https://www.maatify.dev/company-profile/maatify_logo_dark.svg">
 </picture>
 
-[![Status](https://img.shields.io/badge/Status-Development-blue)](README.md) [![PHP](https://img.shields.io/badge/PHP-%3E%3D8.4.27%20%3C8.5.0%20%7C%7C%20%3E%3D8.5.12%20%3C8.6.0-8892BF)](composer.json) [![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE) [![PHPStan Level Max](https://img.shields.io/badge/PHPStan-Level%20Max-brightgreen)](phpstan.neon)
+[![Status](https://img.shields.io/badge/Status-Development-blue)](README.md) [![PHP](https://img.shields.io/badge/PHP-%5E8.4-8892BF)](composer.json) [![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE) [![PHPStan Level Max](https://img.shields.io/badge/PHPStan-Level%20Max-brightgreen)](phpstan.neon)
 
 [![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)
 
@@ -29,7 +29,7 @@ Framework-agnostic PHP library for typed application runtime settings on MySQL/M
 
 ## Requirements
 
-- PHP `>=8.4.27 <8.5.0 || >=8.5.12 <8.6.0` with `ext-pdo` and `ext-pdo_mysql`
+- PHP `^8.4` (`composer.json` technical compatibility constraint) with `ext-pdo` and `ext-pdo_mysql`. Verified in CI on PHP 8.4, 8.5, and 8.6 (latest stable patches meeting the pinned runtime security policy); future PHP 8 minors are forward-eligible in Composer but are not claimed as verified-supported until tested in CI.
 - A MySQL-protocol database through PDO. The package is verified on MariaDB 11.8; other MySQL or MariaDB versions are not verified by this repository's gates.
 - `maatify/exceptions` `^1.0`
 
@@ -111,22 +111,24 @@ Five runnable examples in [`examples/`](examples/) use the production autoload a
 
 ## Quality Status
 
-PHPStan level `max` (no baseline, no ignored errors) over `src`, `tests`, `scripts` and `examples`; PHP-FIG PER Coding Style 3.1 verification; unit tests; integration tests on a real MariaDB with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) (PHP 8.4 and 8.5, latest and lowest dependencies). The package is in development and unpublished.
+PHPStan level `max` (no baseline, no ignored errors) over `src`, `tests`, `scripts` and `examples`; PHP-CS-Fixer (`@PER-CS3x0`, non-risky) dry-run formatting check; unit tests; integration tests on a real MariaDB with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) on PHP 8.4 (latest and lowest dependencies), PHP 8.5 (latest) and PHP 8.6 (latest). The package is in development and unpublished.
 
 ## Development
 
-These commands run from the package root after `composer install`. The Integration suite, the Consumer Verification Harness and the example smoke run need Docker with the Compose plugin; the Unit suite and the static checks do not.
+Full development and CI verification runs from a complete Git checkout of this repository (distributed package archives exclude repository governance assets via `.gitattributes`, so governance-dependent checks such as `scripts/verify-php-floor.php` and `StandardsAdoptionTest` apply to the Git checkout rather than consumer installations).
+
+In a qualifying local run, execute the vendor-independent PHP runtime security guard (`php scripts/verify-php-floor.php`) and Composer capability check (`scripts/verify-composer-capability.sh`) **before** resolving dependencies (`composer update` / `composer install`), then run the Composer verification scripts below from the package root. The Integration suite, the Consumer Verification Harness and the example smoke run need Docker with the Compose plugin; the Unit suite and the static checks do not.
 
 | Command | What it verifies |
 |---|---|
 | `composer validate --strict` | Composer contract |
 | `composer check:static` | Strict validate, PHP constraint boundary, syntax, whitespace, PHPStan max, code style |
-| `composer verify:php-constraint` | `require.php` accepts each supported minor's patch floor, rejects the patch below it and the next minor (simulated; no old interpreter is run) |
-| `composer verify:php-floor` | The installed PHP patch is at or above its minor's floor (recorded in the output) |
+| `composer verify:php-constraint` | `require.php` (`^8.4`) accepts PHP 8.4.0 through PHP 8.99.0 and rejects 8.3.99 and 9.0.0 (simulated via Composer Semver; no insecure interpreter is run) |
+| `composer verify:php-floor` | Vendor-independent guard proving the actual installed PHP interpreter satisfies the pinned `std-php-runtime-security` 1.0.0 floors (8.4.28, 8.5.13) or reviewed PHP 8.6.0 branch evidence |
 | `composer verify:composer-capability` | Composer 2.10 or newer, needed for the dependency-policy gate |
 | `composer lint:workflows` | Pinned, checksum-verified actionlint over every workflow file |
 | `composer analyse` | PHPStan level `max` over `src`, `tests`, `scripts` and `examples`, no baseline |
-| `composer format:check` | PER Coding Style 3.1 delta verifier plus php-cs-fixer dry run; `composer format` applies the fixer part |
+| `composer format:check` | Non-mutating PHP-CS-Fixer dry-run check (`@PER-CS3x0`, non-risky); `composer format` applies the same configuration |
 | `composer test:unit` | Unit suite, no infrastructure |
 | `composer test:integration` | Integration suite on a real MariaDB (runs twice, then a residue check) |
 | `composer test` | Unit + Integration |
@@ -137,7 +139,7 @@ These commands run from the package root after `composer install`. The Integrati
 
 ### CI
 
-`.github/workflows/ci.yml` (standalone, pinned actions, least privilege) runs the same entry points: `Quality` (validate, resolve, platform check, `composer audit --abandoned=fail` on Composer 2.10+, `composer check:static`), `Workflow lint`, `Tests` on PHP 8.4 (latest and lowest dependencies) and PHP 8.5 (unit, Integration, Consumer Harness and example smoke run, each job verifying the installed PHP patch floor first), and the stable `Package CI gate` that branch protection should require.
+`.github/workflows/ci.yml` (standalone, pinned actions, pinned checksum-verified Composer 2.11.4, least privilege) runs the same entry points across 7 jobs: `Quality` (PHP 8.4 latest on effective actual PHP platform: security floor guard, strict validate, resolve, actual platform check, `composer audit --no-interaction --abandoned=fail`, `composer check:static` including formatting), `Workflow lint`, four `Tests` lanes on PHP 8.4 (latest and lowest dependencies), PHP 8.5 (latest) and PHP 8.6 (latest) (each running the PHP security guard first, then strict validate, resolution, actual platform check, audit, PHPStan max, Unit, Integration, Consumer Verification Harness and example smoke run), and the stable `Package CI gate` that branch protection should require.
 
 ## License
 
