@@ -44,4 +44,18 @@ final class SettingsInvalidArgumentExceptionTest extends TestCase
         self::assertSame(400, $exception->getHttpStatus());
         self::assertTrue($exception->isSafe());
     }
+
+    public function testInvalidPaginationFactories(): void
+    {
+        $page = SettingsInvalidArgumentException::invalidPaginationPage(0);
+        $perPage = SettingsInvalidArgumentException::invalidPaginationPerPage(-3);
+
+        self::assertInstanceOf(SettingsExceptionInterface::class, $page);
+        self::assertSame('Pagination page must be at least 1, got [0].', $page->getMessage());
+        self::assertSame(400, $page->getHttpStatus());
+
+        self::assertInstanceOf(SettingsExceptionInterface::class, $perPage);
+        self::assertSame('Pagination per-page size must be at least 1, got [-3].', $perPage->getMessage());
+        self::assertSame(400, $perPage->getHttpStatus());
+    }
 }

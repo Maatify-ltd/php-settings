@@ -6,6 +6,7 @@ namespace Maatify\Settings\Testing;
 
 use Maatify\Settings\DTO\SettingDTO;
 use Maatify\Settings\DTO\SettingListItemDTO;
+use Maatify\Settings\Exception\SettingsInvalidArgumentException;
 use Maatify\Settings\Repository\SettingQueryRepositoryInterface;
 
 /**
@@ -43,10 +44,19 @@ final class InMemorySettingQueryRepository implements SettingQueryRepositoryInte
      * whitespace-only string, is compared exactly as given (no trimming), unlike the PDO repository.
      * Column filters are not supported.
      *
-     * @throws \LogicException when any column filter is given
+     * @throws SettingsInvalidArgumentException when `$page < 1` or `$perPage < 1`
+     * @throws \LogicException                  when any column filter is given
      */
     public function list(int $page, int $perPage, ?string $globalSearch, array $columnFilters): array
     {
+        if ($page < 1) {
+            throw SettingsInvalidArgumentException::invalidPaginationPage($page);
+        }
+
+        if ($perPage < 1) {
+            throw SettingsInvalidArgumentException::invalidPaginationPerPage($perPage);
+        }
+
         if ($columnFilters !== []) {
             throw new \LogicException('InMemorySettingQueryRepository does not support column filters.');
         }

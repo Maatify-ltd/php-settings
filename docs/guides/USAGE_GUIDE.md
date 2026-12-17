@@ -11,6 +11,7 @@ Use it when your application needs a small set of runtime values that operators 
 - PHP `^8.4` (`composer.json` technical compatibility constraint; verified in CI on PHP 8.4, 8.5, and 8.6) with `ext-pdo` and `ext-pdo_mysql`
 - A MySQL-protocol database through PDO (verified on MariaDB 11.8) and a connection that uses `PDO::ERRMODE_EXCEPTION`
 - `maatify/exceptions` `^1.0`
+- [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) `^1.1`
 - The schema installed once: `mysql your_database < schema/settings.sql`
 
 ## Non-goals
@@ -45,7 +46,7 @@ Every walkthrough below follows the path `Input → Public Call → Result → B
 - **Input:** a key. Build `SettingValueService` once over a `PdoSettingQueryRepository`.
 - **Public call:** `getValue`, `getString`, `getBool`, `getInt`, or `getOrDefault`, `getOrDefaultBool`, `getOrDefaultInt` when a missing key is an acceptable state.
 - **Result:** the stored value as a string, or a bool/int conversion of it.
-- **Boundary:** conversions are plain casts of the stored string and ignore the declared type: `getBool` is true when `(int)` of the string is 1 (`'1'`, `'01'`, `'1.5'`, `'1abc'`), false for `'0'`, `'true'`, `'2'` and the empty string; `getInt` returns 0 for non-numeric text. A missing key raises `SettingsNotFoundException`; only the `getOrDefault*` methods turn that into a fallback.
+- **Boundary:** conversions are plain casts of the stored string and ignore the declared type: `getBool` is true when `(int)` of the string is 1 (`'1'`, `'01'`, `'1.5'`, `'1abc'`), false for `'0'`, `'true'`, `'2'` and the empty string; `getInt` returns 0 for non-numeric text. A missing key raises `SettingsNotFoundException`; only the `getOrDefault*` methods turn that into a fallback. Storage, PDO mode, and row-hydration failures raise `PDOException` or `SettingsStorageException` and never fall back to defaults.
 
 See [example 01](../../examples/01-read-values.php).
 
@@ -63,9 +64,9 @@ See [example 02](../../examples/02-update-values.php).
 - **Input:** a one-based page, a page size, an optional search text and optional column filters.
 - **Public call:** `SettingManagementService::list($page, $perPage, $search, $filters)`; `listAsKeyValue()` for the whole map; `getByKey($key)` for one setting's detail.
 - **Result:** `['data' => list<SettingListItemDTO>, 'pagination' => ['page', 'per_page', 'total', 'filtered']]`, ordered by identity ascending. Wrap `data` in `SettingCollectionDTO` for a JSON response.
-- **Boundary (shared):** `list` returns the requested page plus the counts; a page past the end returns an empty list with the counts. The remaining rules depend on the repository behind the service.
-- **PDO repository** (`PdoSettingQueryRepository`, the production path): the search matches the key or the administrator note as a substring; the filters `id`, `key`, `admin_note`, `is_admin_editable` and `value_type` combine with AND and other filter keys are ignored. `LIKE` wildcards typed by a user are not escaped. A page below 1 is rejected by the database. A whitespace-only search applies no search.
-- **In-memory double** (`InMemorySettingQueryRepository`, tests only): the search covers the key only, is not trimmed (whitespace is compared as text), and any column filter is rejected with a `LogicException`; a page below 1 is not rejected (it returns the first page).
+- **Boundary (shared):** `list` requires `$page >= 1` and `$perPage >= 1` (values below 1 raise `SettingsInvalidArgumentException`), returns the requested page plus the counts, and a positive page past the end returns an empty list with the counts. The remaining rules depend on the repository behind the service.
+- **PDO repository** (`PdoSettingQueryRepository`, the production path): delegates pagination execution to [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) (`PdoPaginator::paginate`), requires `PDO::ERRMODE_EXCEPTION`, and provides no shared snapshot guarantee across its separate count and data reads (callers needing a consistent snapshot own the transaction). The search matches the key or the administrator note as a substring; the filters `id`, `key`, `admin_note`, `is_admin_editable` and `value_type` combine with AND and other filter keys are ignored. `LIKE` wildcards typed by a user are not escaped. A whitespace-only search applies no search, and any positive `$perPage` is honored.
+- **In-memory double** (`InMemorySettingQueryRepository`, tests only): enforces `$page >= 1` and `$perPage >= 1` (`SettingsInvalidArgumentException`), searches the key only without trimming (whitespace is compared as text), and rejects any column filter with a `LogicException`.
 
 See [example 03](../../examples/03-list-and-search.php).
 

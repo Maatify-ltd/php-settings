@@ -8,6 +8,7 @@ declare(strict_types=1);
 use Maatify\Settings\Consumer\Service\SettingValueService;
 use Maatify\Settings\Exception\SettingsInvalidArgumentException;
 use Maatify\Settings\Exception\SettingsNotFoundException;
+use Maatify\Settings\Exception\SettingsStorageException;
 use Maatify\Settings\Management\Command\UpdateSettingValueCommand;
 use Maatify\Settings\Management\Service\SettingManagementService;
 use Maatify\Settings\Repository\Pdo\PdoSettingCommandRepository;
@@ -115,8 +116,40 @@ try {
     }
 
     $page = $admin->list(1, 10, null, []);
-    check($page['pagination']['total'] === 3, 'list total');
+    check($page['pagination']['total'] === 3 && $page['pagination']['filtered'] === 3, 'list counts');
+    check($page['pagination']['page'] === 1 && $page['pagination']['per_page'] === 10, 'list page metadata');
+    check($admin->list(1, 250, null, [])['pagination']['per_page'] === 250, 'positive perPage > 200 is not silently clamped');
+    $beyond = $admin->list(5, 10, null, []);
+    check($beyond['data'] === [] && $beyond['pagination']['page'] === 5 && $beyond['pagination']['total'] === 3, 'out-of-range page');
     check($admin->listAsKeyValue()['page_size'] === '20', 'listAsKeyValue');
+
+    try {
+        $admin->list(0, 10, null, []);
+        check(false, 'page < 1 must be rejected');
+    } catch (SettingsInvalidArgumentException) {
+        // expected
+    }
+
+    // Actual storage failures must propagate and never fall back to defaults.
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_SILENT);
+    try {
+        try {
+            $values->getOrDefault('maintenance', 'fallback');
+            check(false, 'non-exception PDO mode must not fall back to default');
+        } catch (SettingsStorageException) {
+            check($pdo->getAttribute(PDO::ATTR_ERRMODE) === PDO::ERRMODE_SILENT, 'repository must not mutate PDO error mode');
+        }
+    } finally {
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    }
+
+    $pdo->exec('DROP TABLE `maa_settings_settings`');
+    try {
+        $values->getOrDefault('maintenance', 'fallback');
+        check(false, 'database failure must not fall back to default');
+    } catch (PDOException) {
+        // expected: original PDOException propagates unchanged
+    }
 
     // Shipped test double.
     check(InMemorySettingValueService::make(['page_size' => '5'])->getInt('page_size') === 5, 'in-memory double');

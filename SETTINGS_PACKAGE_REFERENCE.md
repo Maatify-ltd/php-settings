@@ -14,7 +14,7 @@ Single Capability with a Management and a Consumer use case. Namespace root `Maa
 Consumer/Service/       SettingValueService
 DTO/                    SettingDTO, SettingListItemDTO, SettingCollectionDTO
 Enum/                   SettingValueTypeEnum
-Exception/              SettingsExceptionInterface, SettingsNotFoundException, SettingsInvalidArgumentException
+Exception/              SettingsExceptionInterface, SettingsNotFoundException, SettingsInvalidArgumentException, SettingsStorageException, SettingsStorageErrorCodeEnum
 Management/Command/     UpdateSettingValueCommand
 Management/Service/     SettingManagementService, SettingValueTypeProviderInterface, DefaultSettingValueTypeProvider
 Repository/             SettingQueryRepositoryInterface, SettingCommandRepositoryInterface
@@ -89,12 +89,20 @@ The service performs no authorization, auditing or transaction handling.
 `Repository\SettingQueryRepositoryInterface`:
 
 - `findByKey(string $settingKey): ?SettingDTO`
-- `list(int $page, int $perPage, ?string $globalSearch, array $columnFilters): array{...}`: one page ordered by identity ascending with `page`, `per_page`, `total` (every setting) and `filtered` (those matching the search and filters). Page and size are one-based and at least 1. Which fields the search covers, how a whitespace-only search is handled and which column filters are supported are repository-dependent; an implementation may reject filters it does not support by throwing a `\LogicException`.
+- `list(int $page, int $perPage, ?string $globalSearch, array $columnFilters): array{...}`: one page ordered by identity ascending with `page`, `per_page`, `total` (every setting) and `filtered` (those matching the search and filters). Page and size are one-based and at least 1; values below 1 are rejected with `SettingsInvalidArgumentException` before any storage query. Which fields the search covers, how a whitespace-only search is handled and which column filters are supported are repository-dependent; an implementation may reject filters it does not support by throwing a `\LogicException`.
 - `listAsKeyValue(): array<string, string>`
 
 `Repository\SettingCommandRepositoryInterface`: `updateValue(UpdateSettingValueCommand $command): bool`, true when a setting with the command's key exists (even if the value was identical), false when none exists.
 
-`Repository\Pdo\PdoSettingQueryRepository` and `Repository\Pdo\PdoSettingCommandRepository` (final): `__construct(PDO $pdo)`. They require a connection with `PDO::ERRMODE_EXCEPTION` and the table of `schema/settings.sql`; they open no transaction and do not close the connection. PDO query behavior: the search is a substring match (`LIKE`, wildcards not escaped) on the key or the administrator note, trimmed first, so null, the empty string and whitespace only apply no search; filters `id`, `is_admin_editable` and `value_type` are exact, `key` and `admin_note` are substrings, other filter keys are ignored; a page past the end returns an empty `data` list with the counts; a page below 1 produces a negative offset the database rejects; values are bound parameters. PDO command behavior: the key is matched through the column collation; an identical value reports no changed row, so a second query confirms the key exists.
+`Repository\Pdo\PdoSettingQueryRepository` and `Repository\Pdo\PdoSettingCommandRepository` (final): `__construct(PDO $pdo)`. They require a connection with `PDO::ERRMODE_EXCEPTION` and the table of `schema/settings.sql`; they open no transaction, do not mutate caller PDO attributes, and do not close the connection.
+
+PDO query behavior:
+
+- `PDO::ERRMODE_EXCEPTION` is verified before every read operation (`findByKey`, `list`, `listAsKeyValue`); any other or unverifiable error mode is rejected before SQL with `SettingsStorageException` (`SETTINGS_PDO_ERROR_MODE_REQUIRED`).
+- `list()` delegates total count, filtered count, `ORDER BY id ASC`, and `LIMIT`/`OFFSET` execution to `Maatify\PhpPersistence\Pagination\Repository\PdoPaginator::paginate()` from the published [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) (`^1.1`) package. The search is a substring match (`LIKE`, wildcards not escaped) on the key or the administrator note, trimmed first, so null, the empty string and whitespace only apply no search; filters `id`, `is_admin_editable` and `value_type` are exact, `key` and `admin_note` are substrings, other filter keys are ignored; values are bound parameters. Any positive `$perPage` is honored (no silent 200 cap). A positive `$page` past the end (including `$page > 1` when `filtered === 0`) returns an empty `data` list with the requested `page` and counts. `$page < 1` or `$perPage < 1` is rejected before SQL with `SettingsInvalidArgumentException`.
+- Direct reads (`findByKey`, `listAsKeyValue`) verify statement execution and result status fail-closed: `null` is returned only after a successful read with no matching row, and `[]` only after a successful empty `listAsKeyValue()` read. Stored rows are hydrated fail-closed: `id` must be an integer or pure decimal representation within `INT UNSIGNED` (`0..4294967295`), `is_admin_editable` must be `0`, `1`, `'0'`, or `'1'`, `admin_note` must be present and either `string` or `null` (a missing column is not treated as `null`), and all other columns must be present strings (`value_type` accepts any string including custom types; `setting_value` accepts `''`). Malformed rows raise `SettingsStorageException` (`SETTINGS_STORAGE_MALFORMED_ROW`) without leaking setting values.
+
+PDO command behavior: the key is matched through the column collation; an identical value reports no changed row, so a second query confirms the key exists.
 
 ### DTOs
 
@@ -102,14 +110,48 @@ All final readonly and `JsonSerializable`, serializing with the snake_case colum
 
 ### Exceptions
 
-`Exception\SettingsExceptionInterface` marks the package's domain exceptions; it is not implemented by `\PDOException`, by the `\RuntimeException` the PDO query repository raises when a statement fails on a connection that does not throw, by the `\ValueError` of `SettingValueTypeEnum::fromValue`, or by the `\LogicException` of the in-memory double.
+`Exception\SettingsExceptionInterface` marks the package's exceptions (`SettingsNotFoundException`, `SettingsInvalidArgumentException`, `SettingsStorageException`); it is not implemented by `\PDOException`, by shared persistence exceptions such as `Maatify\PhpPersistence\Pagination\Exception\PaginationExecutionException`, by the `\ValueError` of `SettingValueTypeEnum::fromValue`, or by the `\LogicException` of the in-memory double.
 
 - `Exception\SettingsNotFoundException` (HTTP 404 semantics through `maatify/exceptions`): `withKey(string $key)`.
-- `Exception\SettingsInvalidArgumentException` (HTTP 400 semantics): `emptyField`, `keyNotEditable`, `invalidValueType`, `invalidValueForType`.
+- `Exception\SettingsInvalidArgumentException` (HTTP 400 semantics): `emptyField`, `keyNotEditable`, `invalidValueType`, `invalidValueForType`, `invalidPaginationPage`, `invalidPaginationPerPage`.
+- `Exception\SettingsStorageException` (HTTP 500, `SYSTEM` category, unsafe for direct end-user exposure, through `SystemMaatifyException`): `unsupportedPdoErrorMode`, `statementFailed`, `malformedRow`, carrying settings-owned `Exception\SettingsStorageErrorCodeEnum` codes (`SETTINGS_PDO_ERROR_MODE_REQUIRED`, `SETTINGS_STORAGE_READ_FAILED`, `SETTINGS_STORAGE_MALFORMED_ROW`). Original `\PDOException` and shared persistence exceptions propagate unchanged without wrapping.
 
 ### Test support
 
-`Testing\InMemorySettingValueService::make(array $settings = []): SettingValueService` and `Testing\InMemorySettingQueryRepository` (`array<string, string>` rows). Test aids for consumers, not runtime components: keys are compared exactly (case-sensitive); `findByKey` reports every setting as an editable `int` with identity 1 and empty timestamps; `list` supports pagination and a substring search on the key only (null and the empty string apply no search, whitespace is compared as text) and rejects any column filter with a `\LogicException`.
+`Testing\InMemorySettingValueService::make(array $settings = []): SettingValueService` and `Testing\InMemorySettingQueryRepository` (`array<string, string>` rows). Test aids for consumers, not runtime components: keys are compared exactly (case-sensitive); `findByKey` reports every setting as an editable `int` with identity 1 and empty timestamps; `list` enforces `$page >= 1` and `$perPage >= 1` (`SettingsInvalidArgumentException`), supports pagination and a substring search on the key only (null and the empty string apply no search, whitespace is compared as text), and rejects any column filter with a `\LogicException`.
+
+## Operational Read
+
+**Classification:** **IN SCOPE** — persisted runtime settings (`setting_key`, `setting_value`, `value_type`, `is_admin_editable`, `admin_note`, `id`, `created_at`, `updated_at`).
+
+The existing read surfaces — `SettingManagementService::getByKey()`, `list()`, `listAsKeyValue()`, and `SettingValueService` getters — satisfy Operational Read directly (listing, global search, column filtering, total/filtered counts, and point lookups). The package intentionally adds no separate dashboard, reporting, or aggregate service layer and performs no Host table joins.
+
+### Read workflow
+
+```text
+Caller input (key or page / perPage / globalSearch / columnFilters)
+  -> Public service (SettingValueService or SettingManagementService)
+  -> Query repository (PdoSettingQueryRepository; list() delegates to maatify/php-persistence PdoPaginator)
+  -> Observable read result (SettingDTO, SettingListItemDTO page + counts, key-value map, or typed scalar)
+```
+
+### Trust, transaction, and snapshot boundaries
+
+- **Trust boundary:** reads perform no authorization, auditing, caching, or mutation; callers gate administrative listing and lookups in the Host application.
+- **Transaction ownership & snapshot semantics:** the repository never opens, commits, or rolls back a transaction and makes no shared snapshot guarantee across the separate total count, filtered count, and data queries executed by `list()`. Callers that require a consistent snapshot across counts and page rows own the transaction and isolation level on their PDO connection (for example, InnoDB `REPEATABLE READ` with consistent nonlocking reads, per the published [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) contract).
+
+### Read failure table
+
+| Failure condition | Exception | Marker / code | Fallback in `getOrDefault*` |
+|---|---|---|---|
+| Key does not exist (successful empty read) | `SettingsNotFoundException` (`getValue*`/`getByKey`) or `null` (`findByKey`) | `SettingsExceptionInterface` (404) | Returns `$default` |
+| `list()` with `$page < 1` or `$perPage < 1` | `SettingsInvalidArgumentException` | `SettingsExceptionInterface` (400) | N/A |
+| PDO connection not in `PDO::ERRMODE_EXCEPTION` (or unverifiable) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_PDO_ERROR_MODE_REQUIRED` (500) | Never falls back; propagates |
+| Non-throwing PDO statement failure or unconfirmed SQLSTATE (`!== '00000'`) on direct reads (`findByKey`, `listAsKeyValue`) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_STORAGE_READ_FAILED` (500) | Never falls back; propagates |
+| Malformed stored row in direct reads or `list()` settings mapper (missing column, invalid `id` or `is_admin_editable`, wrong column type) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_STORAGE_MALFORMED_ROW` (500) | Never falls back; propagates |
+| Database driver error in `PDO::ERRMODE_EXCEPTION` | `\PDOException` (unchanged) | Not `SettingsExceptionInterface` | Never falls back; propagates |
+| Statement or result failure managed by `PdoPaginator` inside `list()` | `PaginationExecutionException` (unchanged; follows shared [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) contract) | Not `SettingsExceptionInterface` | N/A |
+| Column filter passed to `InMemorySettingQueryRepository::list()` | `\LogicException` (unchanged) | Not `SettingsExceptionInterface` | N/A |
 
 ## Security and trust boundaries
 

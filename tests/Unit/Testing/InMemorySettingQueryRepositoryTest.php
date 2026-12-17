@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Settings\Tests\Unit\Testing;
 
 use LogicException;
+use Maatify\Settings\Exception\SettingsInvalidArgumentException;
 use Maatify\Settings\Testing\InMemorySettingQueryRepository;
 use PHPUnit\Framework\TestCase;
 
@@ -59,5 +60,17 @@ final class InMemorySettingQueryRepositoryTest extends TestCase
 
         self::assertNotNull($repository->findByKey('maintenance'));
         self::assertNull($repository->findByKey('Maintenance'));
+    }
+
+    public function testListRejectsPageAndPerPageBelowOne(): void
+    {
+        foreach ([[0, 10], [-1, 10], [1, 0], [1, -5]] as [$page, $perPage]) {
+            try {
+                $this->repository->list($page, $perPage, null, []);
+                self::fail("Expected SettingsInvalidArgumentException for page={$page}, perPage={$perPage}.");
+            } catch (SettingsInvalidArgumentException $e) {
+                self::assertSame(400, $e->getHttpStatus());
+            }
+        }
     }
 }

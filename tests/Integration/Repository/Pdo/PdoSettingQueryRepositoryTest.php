@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Maatify\Settings\Tests\Integration\Repository\Pdo;
 
-use Maatify\Settings\Repository\Pdo\PdoSettingQueryRepository;
 use Maatify\Settings\DTO\SettingDTO;
 use Maatify\Settings\DTO\SettingListItemDTO;
-use Maatify\Settings\Exception\SettingsExceptionInterface;
-use PDO;
+use Maatify\Settings\Exception\SettingsInvalidArgumentException;
+use Maatify\Settings\Exception\SettingsStorageErrorCodeEnum;
+use Maatify\Settings\Exception\SettingsStorageException;
+use Maatify\Settings\Repository\Pdo\PdoSettingQueryRepository;
 use Maatify\Settings\Tests\Integration\Support\MariaDbTestCase;
+use PDO;
+use PDOException;
 
 final class PdoSettingQueryRepositoryTest extends MariaDbTestCase
 {
@@ -53,15 +56,28 @@ final class PdoSettingQueryRepositoryTest extends MariaDbTestCase
         self::assertFalse($result->isAdminEditable);
     }
 
-    public function testListAllSettings(): void
+    public function testListAllSettingsInIdAscendingOrderWithExactShape(): void
     {
         $result = $this->repository->list(1, 10, null, []);
 
-        self::assertArrayHasKey('data', $result);
-        self::assertArrayHasKey('pagination', $result);
+        self::assertSame(['data', 'pagination'], array_keys($result));
+        self::assertSame(['page', 'per_page', 'total', 'filtered'], array_keys($result['pagination']));
         self::assertCount(4, $result['data']);
         self::assertSame(4, $result['pagination']['total']);
         self::assertSame(4, $result['pagination']['filtered']);
+        self::assertSame(
+            ['id', 'setting_key', 'setting_value', 'value_type', 'is_admin_editable', 'admin_note', 'updated_at'],
+            array_keys((array) $result['data'][0]->jsonSerialize()),
+        );
+
+        $ids = array_map(static fn(SettingListItemDTO $item): int => $item->id, $result['data']);
+        $sortedIds = $ids;
+        sort($sortedIds);
+        self::assertSame($sortedIds, $ids, 'Rows must be ordered by id ASC.');
+        self::assertSame(['maintenance', 'page_size', 'system_id', 'app_name'], array_map(
+            static fn(SettingListItemDTO $item): string => $item->settingKey,
+            $result['data'],
+        ));
     }
 
     public function testListWithGlobalSearch(): void
@@ -71,6 +87,7 @@ final class PdoSettingQueryRepositoryTest extends MariaDbTestCase
         self::assertCount(1, $result['data']);
         self::assertSame('maintenance', $result['data'][0]->settingKey);
         self::assertSame(1, $result['pagination']['filtered']);
+        self::assertSame(4, $result['pagination']['total']);
     }
 
     public function testListWithAdminEditableFilter(): void
@@ -90,11 +107,40 @@ final class PdoSettingQueryRepositoryTest extends MariaDbTestCase
         self::assertSame(2, $result['pagination']['filtered']);
     }
 
+    public function testListWithIdAndAdminNoteFiltersAndCombinedAndFilters(): void
+    {
+        $target = $this->repository->findByKey('system_id');
+        self::assertNotNull($target);
+
+        $byId = $this->repository->list(1, 10, null, ['id' => $target->id]);
+        self::assertCount(1, $byId['data']);
+        self::assertSame('system_id', $byId['data'][0]->settingKey);
+        self::assertSame(4, $byId['pagination']['total']);
+        self::assertSame(1, $byId['pagination']['filtered']);
+
+        $byNote = $this->repository->list(1, 10, null, ['admin_note' => 'identifier']);
+        self::assertCount(1, $byNote['data']);
+        self::assertSame('system_id', $byNote['data'][0]->settingKey);
+
+        $combined = $this->repository->list(1, 10, null, [
+            'value_type' => 'int',
+            'is_admin_editable' => 1,
+        ]);
+        self::assertCount(1, $combined['data']);
+        self::assertSame('page_size', $combined['data'][0]->settingKey);
+        self::assertSame(4, $combined['pagination']['total']);
+        self::assertSame(1, $combined['pagination']['filtered']);
+    }
+
     public function testListPagination(): void
     {
         $result = $this->repository->list(1, 2, null, []);
 
         self::assertCount(2, $result['data']);
+        self::assertSame(['maintenance', 'page_size'], array_map(
+            static fn(SettingListItemDTO $item): string => $item->settingKey,
+            $result['data'],
+        ));
         self::assertSame(1, $result['pagination']['page']);
         self::assertSame(2, $result['pagination']['per_page']);
         self::assertSame(4, $result['pagination']['total']);
@@ -106,7 +152,14 @@ final class PdoSettingQueryRepositoryTest extends MariaDbTestCase
         $result = $this->repository->list(2, 2, null, []);
 
         self::assertCount(2, $result['data']);
+        self::assertSame(['system_id', 'app_name'], array_map(
+            static fn(SettingListItemDTO $item): string => $item->settingKey,
+            $result['data'],
+        ));
         self::assertSame(2, $result['pagination']['page']);
+        self::assertSame(2, $result['pagination']['per_page']);
+        self::assertSame(4, $result['pagination']['total']);
+        self::assertSame(4, $result['pagination']['filtered']);
     }
 
     public function testListAsKeyValue(): void
@@ -117,6 +170,14 @@ final class PdoSettingQueryRepositoryTest extends MariaDbTestCase
         self::assertSame('1', $result['page_size']);
         self::assertSame('123', $result['system_id']);
         self::assertSame('MyApp', $result['app_name']);
+    }
+
+    public function testEmptyTableReturnsEmptyKeyValueMapAndNullOnFindByKey(): void
+    {
+        $this->pdo->exec('DELETE FROM `maa_settings_settings`');
+
+        self::assertSame([], $this->repository->listAsKeyValue());
+        self::assertNull($this->repository->findByKey('maintenance'));
     }
 
     public function testKeyLookupIsCaseInsensitiveUnderTheShippedCollation(): void
@@ -142,41 +203,126 @@ final class PdoSettingQueryRepositoryTest extends MariaDbTestCase
         self::assertSame(4, $result['pagination']['filtered']);
     }
 
-    public function testAPageBeyondTheEndIsEmptyButKeepsTheCounts(): void
+    public function testAPageBeyondTheEndIsEmptyButKeepsRequestedPageAndCounts(): void
     {
         $result = $this->repository->list(99, 10, null, []);
 
         self::assertSame([], $result['data']);
+        self::assertSame(99, $result['pagination']['page']);
+        self::assertSame(10, $result['pagination']['per_page']);
         self::assertSame(4, $result['pagination']['total']);
+        self::assertSame(4, $result['pagination']['filtered']);
     }
 
-    public function testAPageBelowOneIsRejectedByTheDatabase(): void
+    public function testZeroFilteredPreservesTotalOnPageOneAndPageBeyondOne(): void
     {
-        $this->expectException(\PDOException::class);
+        $pageOne = $this->repository->list(1, 10, 'no_match_anywhere', []);
+        self::assertSame([], $pageOne['data']);
+        self::assertSame(['page' => 1, 'per_page' => 10, 'total' => 4, 'filtered' => 0], $pageOne['pagination']);
 
-        $this->repository->list(0, 10, null, []);
+        $pageThree = $this->repository->list(3, 10, 'no_match_anywhere', []);
+        self::assertSame([], $pageThree['data']);
+        self::assertSame(['page' => 3, 'per_page' => 10, 'total' => 4, 'filtered' => 0], $pageThree['pagination']);
     }
 
-    public function testAFailedStatementOnASilentConnectionRaisesARuntimeExceptionThatIsNotAPackageMarker(): void
+    public function testPositivePerPageAboveTwoHundredIsNotSilentlyClamped(): void
+    {
+        $result = $this->repository->list(1, 250, null, []);
+
+        self::assertCount(4, $result['data']);
+        self::assertSame(250, $result['pagination']['per_page']);
+        self::assertSame(4, $result['pagination']['total']);
+        self::assertSame(4, $result['pagination']['filtered']);
+    }
+
+    public function testPageOrPerPageBelowOneIsRejectedBeforeSql(): void
+    {
+        foreach ([[0, 10], [-1, 10], [1, 0], [1, -5]] as [$page, $perPage]) {
+            try {
+                $this->repository->list($page, $perPage, null, []);
+                self::fail("Expected SettingsInvalidArgumentException for page={$page}, perPage={$perPage}.");
+            } catch (SettingsInvalidArgumentException $e) {
+                self::assertSame(400, $e->getHttpStatus());
+            }
+        }
+    }
+
+    public function testMissingTableInExceptionModePropagatesPdoExceptionUnchanged(): void
     {
         $this->pdo->exec('DROP TABLE `maa_settings_settings`');
-        $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_SILENT);
 
-        try {
-            foreach ([
-                fn() => $this->repository->list(1, 10, null, []),
-                fn() => $this->repository->listAsKeyValue(),
-            ] as $operation) {
-                try {
-                    $operation();
-                    self::fail('A failed statement must raise an exception.');
-                } catch (\RuntimeException $e) {
-                    self::assertNotInstanceOf(SettingsExceptionInterface::class, $e);
-                }
+        foreach ([
+            fn() => $this->repository->findByKey('maintenance'),
+            fn() => $this->repository->list(1, 10, null, []),
+            fn() => $this->repository->listAsKeyValue(),
+        ] as $operation) {
+            try {
+                $operation();
+                self::fail('Missing table in ERRMODE_EXCEPTION must raise PDOException.');
+            } catch (PDOException $e) {
+                self::assertNotSame('', $e->getMessage());
             }
-        } finally {
-            $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         }
+    }
+
+    public function testNonExceptionModesChangedAfterConstructionAreRejectedBeforeSqlWithoutMutatingAttribute(): void
+    {
+        foreach ([PDO::ERRMODE_SILENT, PDO::ERRMODE_WARNING] as $mode) {
+            $this->pdo->setAttribute(PDO::ATTR_ERRMODE, $mode);
+
+            try {
+                foreach ([
+                    fn() => $this->repository->findByKey('maintenance'),
+                    fn() => $this->repository->list(1, 10, null, []),
+                    fn() => $this->repository->listAsKeyValue(),
+                ] as $operation) {
+                    try {
+                        $operation();
+                        self::fail('Non-exception PDO mode must be rejected before SQL.');
+                    } catch (SettingsStorageException $e) {
+                        self::assertSame(SettingsStorageErrorCodeEnum::PDO_ERROR_MODE_REQUIRED, $e->getErrorCode());
+                    }
+                }
+
+                self::assertSame($mode, $this->pdo->getAttribute(PDO::ATTR_ERRMODE), 'Repository must not mutate caller PDO error mode.');
+            } finally {
+                $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            }
+        }
+    }
+
+    public function testCallerOwnedTransactionRemainsActiveAndUnmodifiedAndNoTransactionIsStartedInAutocommit(): void
+    {
+        self::assertFalse($this->pdo->inTransaction());
+        $this->repository->list(1, 10, null, []);
+        self::assertFalse($this->pdo->inTransaction(), 'Autocommit reads must not open a transaction.');
+
+        $this->pdo->beginTransaction();
+        try {
+            $this->seed('tx_only', 'yes', 'string', true, 'Uncommitted row');
+
+            self::assertTrue($this->pdo->inTransaction());
+            $found = $this->repository->findByKey('tx_only');
+            self::assertNotNull($found);
+            self::assertSame('yes', $found->settingValue);
+
+            $page = $this->repository->list(1, 10, null, []);
+            self::assertSame(5, $page['pagination']['total']);
+
+            $map = $this->repository->listAsKeyValue();
+            self::assertSame('yes', $map['tx_only']);
+
+            self::assertTrue($this->pdo->inTransaction(), 'Caller transaction must remain active.');
+            $this->pdo->rollBack();
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+
+            throw $e;
+        }
+
+        self::assertNull($this->repository->findByKey('tx_only'), 'Caller rollback must revert uncommitted state.');
     }
 
     public function testAWhitespaceOnlySearchAppliesNoSearchForThePdoRepository(): void

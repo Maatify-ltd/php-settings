@@ -51,4 +51,20 @@ final class SettingsInvalidArgumentException extends InvalidArgumentMaatifyExcep
     {
         return new self("Invalid value [{$value}] for type [{$typeLabel}].");
     }
+
+    /**
+     * A pagination page number is below the one-based precondition.
+     */
+    public static function invalidPaginationPage(int $page): self
+    {
+        return new self("Pagination page must be at least 1, got [{$page}].");
+    }
+
+    /**
+     * A pagination page size is below the positive precondition.
+     */
+    public static function invalidPaginationPerPage(int $perPage): self
+    {
+        return new self("Pagination per-page size must be at least 1, got [{$perPage}].");
+    }
 }

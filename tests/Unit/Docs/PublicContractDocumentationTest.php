@@ -21,7 +21,7 @@ final class PublicContractDocumentationTest extends TestCase
     {
         $doc = (string) (new ReflectionClass(SettingsExceptionInterface::class))->getDocComment();
 
-        foreach (['SettingsNotFoundException', 'SettingsInvalidArgumentException', 'RuntimeException', 'LogicException', 'PDOException'] as $mentioned) {
+        foreach (['SettingsNotFoundException', 'SettingsInvalidArgumentException', 'SettingsStorageException', 'PaginationExecutionException', 'LogicException', 'PDOException'] as $mentioned) {
             self::assertStringContainsString($mentioned, $doc, 'The marker must name ' . $mentioned . ' to state its limits.');
         }
         self::assertStringNotContainsString('every exception', $doc);
