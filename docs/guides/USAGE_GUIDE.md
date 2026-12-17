@@ -9,7 +9,7 @@ Use it when your application needs a small set of runtime values that operators 
 ## Requirements
 
 - PHP `^8.4` (`composer.json` technical compatibility constraint; verified in CI on PHP 8.4, 8.5, and 8.6) with `ext-pdo` and `ext-pdo_mysql`
-- A MySQL-protocol database through PDO (verified on MariaDB 11.8) and a connection that uses `PDO::ERRMODE_EXCEPTION`
+- A MySQL-protocol database through PDO (verified on MariaDB 11.8) with an eligible non-persistent connection using `PDO::ERRMODE_EXCEPTION`, `Pdo\Mysql::ATTR_MULTI_STATEMENTS => false` at construction, and strict SQL mode (`STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES`) for PDO writes
 - `maatify/exceptions` `^1.0`
 - [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) `^1.1`
 - The schema installed once: `mysql your_database < schema/settings.sql`
@@ -55,7 +55,7 @@ See [example 01](../../examples/01-read-values.php).
 - **Input:** an `UpdateSettingValueCommand` with a non-blank key and the new value as a string.
 - **Public call:** `SettingManagementService::updateValue($command)`.
 - **Result:** `void`; the stored value changed, and a later read returns it.
-- **Boundary:** the checks run in order and nothing is written when one fails: the key must exist (`SettingsNotFoundException`), the setting must be editable (`SettingsInvalidArgumentException`), and the value must satisfy the declared type (`SettingsInvalidArgumentException`). The declared type itself is never changed. Authorization and auditing are the caller's responsibility.
+- **Boundary:** the checks run in order and nothing is written when one fails: the key must exist (`SettingsNotFoundException`), the setting must be editable (`SettingsInvalidArgumentException`), and the value must satisfy the declared type (`SettingsInvalidArgumentException`). The declared type itself is never changed. With the official `PdoSettingCommandRepository`, locking read, validation, and guarded `UPDATE` execute atomically inside one owned transaction (on an idle autocommit connection) or an operation savepoint (inside an active caller-owned transaction, pending until outer commit); identical values succeed as a no-op without changing `updated_at`. Inspect `$commandRepo->lastSettlement()` after every write (success or failure) before sending further SQL on the connection. Custom `SettingCommandRepositoryInterface` implementations without `GuardedSettingCommandRepositoryInterface` keep the legacy read-then-write delegation and own their own concurrency isolation. Authorization and auditing are the caller's responsibility.
 
 See [example 02](../../examples/02-update-values.php).
 

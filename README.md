@@ -46,7 +46,7 @@ mysql your_database < schema/settings.sql
 
 ## Quick Usage
 
-Construct the services with your own `PDO` connection (use `PDO::ERRMODE_EXCEPTION`):
+Construct the services with your own eligible `PDO` connection (`PDO::ERRMODE_EXCEPTION`, `Pdo\Mysql::ATTR_MULTI_STATEMENTS => false`, and a strict SQL session):
 
 ```php
 use Maatify\Settings\Consumer\Service\SettingValueService;
@@ -56,14 +56,16 @@ use Maatify\Settings\Repository\Pdo\PdoSettingCommandRepository;
 use Maatify\Settings\Repository\Pdo\PdoSettingQueryRepository;
 
 $queries = new PdoSettingQueryRepository($pdo);
+$commands = new PdoSettingCommandRepository($pdo);
 
 $values = new SettingValueService($queries);
-$admin = new SettingManagementService(new PdoSettingCommandRepository($pdo), $queries);
+$admin = new SettingManagementService($commands, $queries);
 
 $maintenance = $values->getBool('maintenance');        // true only when the stored string casts to 1
 $pageSize = $values->getOrDefaultInt('page_size', 20); // falls back only when the key is missing
 
-$admin->updateValue(new UpdateSettingValueCommand('page_size', '50')); // validated, then stored
+$admin->updateValue(new UpdateSettingValueCommand('page_size', '50')); // locked, validated, and stored atomically
+$settlement = $commands->lastSettlement(); // inspect before issuing further SQL
 ```
 
 See the [Usage Guide](docs/guides/USAGE_GUIDE.md) for the walkthroughs and the [examples](examples/) for runnable code.
@@ -76,7 +78,7 @@ See the [Usage Guide](docs/guides/USAGE_GUIDE.md) for the walkthroughs and the [
 | `Management\Service\SettingManagementService` | `getByKey`, `list`, `listAsKeyValue`, guarded `updateValue` |
 | `Management\Command\UpdateSettingValueCommand` | Request to change one setting's value |
 | `Management\Service\SettingValueTypeProviderInterface` and `DefaultSettingValueTypeProvider` | Which value types exist and whether a value suits a type |
-| `Repository\SettingQueryRepositoryInterface`, `Repository\SettingCommandRepositoryInterface` and the `Repository\Pdo\*` implementations | Storage contracts and the PDO implementation |
+| `Repository\SettingQueryRepositoryInterface`, `Repository\SettingCommandRepositoryInterface`, `Repository\GuardedSettingCommandRepositoryInterface` and the `Repository\Pdo\*` implementations | Storage contracts (including optional guarded atomic write capability) and the PDO implementations |
 | `DTO\SettingDTO`, `DTO\SettingListItemDTO`, `DTO\SettingCollectionDTO` | Read models |
 | `Enum\SettingValueTypeEnum` | The built-in value types |
 | `Exception\SettingsNotFoundException`, `Exception\SettingsInvalidArgumentException`, `Exception\SettingsStorageException`, `Exception\SettingsStorageErrorCodeEnum`, `Exception\SettingsExceptionInterface` | The package's exceptions and storage error codes |
@@ -89,11 +91,12 @@ The complete inventory and the stable behavioral contract are in the [Package Re
 - Values are stored and returned as strings. `getBool` is true when PHP's `(int)` cast of the stored string is 1 (`'1'`, `'01'`, `'1.5'` and `'1abc'` included); `getInt` is a plain `(int)` cast. The declared type is not consulted when reading.
 - The default type provider validates writes: `bool` accepts `'0'` or `'1'`; `int` accepts an optional minus sign and digits; `date` and `datetime` accept any string PHP's `DateTimeImmutable` can parse, relative expressions such as `tomorrow` included.
 - Key matching in the PDO repository follows the key column's collation, case-insensitive for the shipped schema.
+- Official PDO writes are atomic and fail-closed: `SettingManagementService::updateValue()` uses `PdoSettingCommandRepository::updateValueGuarded()` (backed by `maatify/php-persistence` `PdoTransactionAttempt::runWithDecision()`) to lock the row, validate editability and type against that locked row, and update only `setting_value`; direct `PdoSettingCommandRepository::updateValue()` delegates to `PdoSafeMatchedMutationAttempt::runByIdentity()`. Idle autocommit connections run an owned transaction; active caller-owned connections join via an operation savepoint (pending until outer commit). Callers must supply an eligible strict-SQL PDO connection with `Pdo\Mysql::ATTR_MULTI_STATEMENTS => false` and inspect `$commands->lastSettlement()` before further SQL. Custom `SettingCommandRepositoryInterface` implementations remain supported without implementing the optional guarded interface.
 - Reads are never cached by the package: each read calls the configured repository, with no cache inside the service. With the PDO repository that is a database query; the in-memory test double reads its array.
 
 ## Exception and Error Propagation
 
-The package raises `SettingsNotFoundException` (HTTP 404 semantics), `SettingsInvalidArgumentException` (400 semantics, including pagination `$page < 1` or `$perPage < 1`), and `SettingsStorageException` (500 system semantics with settings-owned `SettingsStorageErrorCodeEnum` codes for non-`PDO::ERRMODE_EXCEPTION` connections, non-throwing statement or unconfirmed SQLSTATE failures in direct `findByKey()`/`listAsKeyValue()` reads, and malformed stored rows hydrated by the settings mapper in direct reads or `list()`), all implementing `SettingsExceptionInterface`. Database driver failures surface as `PDOException` unchanged, and statement or result failures managed by `PdoPaginator` inside `list()` surface as their original `maatify/php-persistence` exceptions (such as `PaginationExecutionException`) unchanged; storage failures never fall back to `getOrDefault*` defaults.
+The package raises `SettingsNotFoundException` (HTTP 404 semantics), `SettingsInvalidArgumentException` (400 semantics, including pagination `$page < 1` or `$perPage < 1`), and `SettingsStorageException` (500 system semantics with settings-owned `SettingsStorageErrorCodeEnum` codes for non-`PDO::ERRMODE_EXCEPTION` connections, non-strict SQL mode, schema-resolution or reentrant-write failures, non-throwing statement/cursor or write-guard failures, and malformed stored rows), all implementing `SettingsExceptionInterface`. Database driver failures surface as `PDOException` unchanged, and failures owned by `maatify/php-persistence` (`PaginationExecutionException`, `InvalidTransactionConfigurationException`, `MatchedMutationExecutionException`, `TransactionExecutionException`) propagate unchanged; storage failures never fall back to `getOrDefault*` defaults.
 
 ## Security and Trust Boundaries
 

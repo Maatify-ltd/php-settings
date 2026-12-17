@@ -9,8 +9,10 @@ use Maatify\Exceptions\Exception\System\SystemMaatifyException;
 use Throwable;
 
 /**
- * Raised when the settings repository detects a storage read prerequisite violation,
- * a non-throwing statement failure, or a malformed stored row during hydration.
+ * Raised when a settings repository detects a storage prerequisite violation (such as missing
+ * `PDO::ERRMODE_EXCEPTION` or non-strict SQL mode), a non-throwing statement failure, an invalid
+ * schema resolution, a reentrant write, a write guard contradiction, or a malformed stored row
+ * during hydration.
  *
  * Extends {@see SystemMaatifyException} (HTTP 500, system category, unsafe for direct end-user
  * exposure) with settings-owned {@see SettingsStorageErrorCodeEnum} codes. Original driver
@@ -69,6 +71,65 @@ final class SettingsStorageException extends SystemMaatifyException implements S
             "Malformed stored setting row: column [{$column}] {$reason}.",
             SettingsStorageErrorCodeEnum::MALFORMED_ROW,
             $previous,
+        );
+    }
+
+    /**
+     * A settings write statement failed without throwing an exception or did not confirm SQLSTATE 00000 / cursor release.
+     */
+    public static function writeStatementFailed(string $operation, string $stage, ?Throwable $previous = null): self
+    {
+        return new self(
+            "Settings storage write failed during [{$operation}] at [{$stage}].",
+            SettingsStorageErrorCodeEnum::WRITE_EXECUTION_FAILED,
+            $previous,
+        );
+    }
+
+    /**
+     * A guarded settings write observed a row count or locked-row state that contradicts the write guard.
+     */
+    public static function writeGuardContradiction(string $operation, string $reason, ?Throwable $previous = null): self
+    {
+        return new self(
+            "Settings storage write guard contradiction during [{$operation}]: {$reason}.",
+            SettingsStorageErrorCodeEnum::WRITE_EXECUTION_FAILED,
+            $previous,
+        );
+    }
+
+    /**
+     * The database session is not running in strict SQL mode (`STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES`).
+     */
+    public static function strictSqlModeRequired(string $reason, ?Throwable $previous = null): self
+    {
+        return new self(
+            "Strict SQL mode (STRICT_TRANS_TABLES or STRICT_ALL_TABLES) is required for settings writes ({$reason}).",
+            SettingsStorageErrorCodeEnum::STRICT_SQL_MODE_REQUIRED,
+            $previous,
+        );
+    }
+
+    /**
+     * The current database schema could not be resolved to a valid identifier for matched mutation execution.
+     */
+    public static function schemaResolutionFailed(string $reason, ?Throwable $previous = null): self
+    {
+        return new self(
+            "Unable to resolve a valid settings database schema ({$reason}).",
+            SettingsStorageErrorCodeEnum::SCHEMA_RESOLUTION_FAILED,
+            $previous,
+        );
+    }
+
+    /**
+     * A settings write was invoked reentrantly on a repository instance while another write is already in progress.
+     */
+    public static function reentrantWrite(string $operation): self
+    {
+        return new self(
+            "Reentrant settings write rejected during [{$operation}] while another write is in progress.",
+            SettingsStorageErrorCodeEnum::REENTRANT_WRITE_REJECTED,
         );
     }
 }

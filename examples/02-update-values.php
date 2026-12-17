@@ -18,11 +18,17 @@ use Maatify\Settings\Management\Service\SettingManagementService;
 use Maatify\Settings\Repository\Pdo\PdoSettingCommandRepository;
 use Maatify\Settings\Repository\Pdo\PdoSettingQueryRepository;
 
+/** @var int $multiStatementsAttr */
+$multiStatementsAttr = constant('Pdo\\Mysql::ATTR_MULTI_STATEMENTS');
+
 $pdo = new PDO(
     (string) getenv('SETTINGS_EXAMPLE_DSN'),
     (string) getenv('SETTINGS_EXAMPLE_USER'),
     (string) getenv('SETTINGS_EXAMPLE_PASSWORD'),
-    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+    [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        $multiStatementsAttr => false,
+    ],
 );
 
 $existing = $pdo->query('SELECT COUNT(*) FROM `maa_settings_settings`');

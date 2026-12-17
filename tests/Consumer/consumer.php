@@ -5,6 +5,12 @@ declare(strict_types=1);
 // Consumer Verification Harness workflow. Runs in a clean consumer project;
 // only the Composer autoloader and the documented public API are used.
 
+use Maatify\PhpPersistence\Transaction\DTO\MatchedMutationSettlementDTO;
+use Maatify\PhpPersistence\Transaction\DTO\TransactionAttemptSettlementDTO;
+use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationDispositionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptOperationOutcomeEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptOwnershipEnum;
 use Maatify\Settings\Consumer\Service\SettingValueService;
 use Maatify\Settings\Exception\SettingsInvalidArgumentException;
 use Maatify\Settings\Exception\SettingsNotFoundException;
@@ -43,11 +49,17 @@ if (preg_match('/^[0-9a-f]{16}$/', $token) !== 1) {
     refuse('SETTINGS_INTEGRATION_RUN_TOKEN is missing or malformed');
 }
 
+/** @var int $multiStatementsAttr */
+$multiStatementsAttr = constant('Pdo\\Mysql::ATTR_MULTI_STATEMENTS');
+
 $pdo = new PDO(
     $dsn,
     $user,
     (string) getenv('SETTINGS_INTEGRATION_DB_PASSWORD'),
-    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+    [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        $multiStatementsAttr => false,
+    ],
 );
 
 $marker = $pdo->query('SHOW DATABASES');
@@ -97,9 +109,28 @@ try {
         check($values->getOrDefault('missing', 'fallback') === 'fallback', 'getOrDefault fallback');
     }
 
-    // Management write path: validated, persisted, observable through the consumer path.
+    // Management write path: validated, persisted, observable through the consumer path, with settlement receipt.
     $admin->updateValue(new UpdateSettingValueCommand('maintenance', '1'));
     check($values->getBool('maintenance') === true, 'update visible to the consumer read path');
+    $settlement = $commandRepository->lastSettlement();
+    check(
+        $settlement instanceof TransactionAttemptSettlementDTO
+        && $settlement->ownership === TransactionAttemptOwnershipEnum::Owned
+        && $settlement->operationOutcome === TransactionAttemptOperationOutcomeEnum::Committed
+        && $settlement->hostAction === TransactionAttemptHostActionEnum::None,
+        'owned guarded write must publish committed settlement receipt',
+    );
+
+    // No-op write succeeds and leaves value intact.
+    $admin->updateValue(new UpdateSettingValueCommand('maintenance', '1'));
+    check($values->getBool('maintenance') === true, 'no-op update preserves value');
+
+    try {
+        $admin->updateValue(new UpdateSettingValueCommand('missing', '1'));
+        check(false, 'a missing key must be rejected on management update');
+    } catch (SettingsNotFoundException) {
+        // expected
+    }
 
     try {
         $admin->updateValue(new UpdateSettingValueCommand('page_size', 'abc'));
@@ -114,6 +145,30 @@ try {
     } catch (SettingsInvalidArgumentException) {
         check($values->getString('locked') === 'x', 'a non-editable setting must not change');
     }
+
+    // Caller-owned outer transaction: guarded update joins via savepoint and stays pending until outer commit/rollback.
+    $pdo->beginTransaction();
+    $admin->updateValue(new UpdateSettingValueCommand('page_size', '30'));
+    $joinedSettlement = $commandRepository->lastSettlement();
+    check(
+        $joinedSettlement instanceof TransactionAttemptSettlementDTO
+        && $joinedSettlement->ownership === TransactionAttemptOwnershipEnum::HostSavepoint
+        && $joinedSettlement->operationOutcome === TransactionAttemptOperationOutcomeEnum::PendingHost
+        && $joinedSettlement->hostAction === TransactionAttemptHostActionEnum::None,
+        'caller-owned guarded write must publish HostSavepoint pending receipt',
+    );
+    $pdo->rollBack();
+    check($values->getInt('page_size') === 20, 'rolled back outer transaction must leave stored value unchanged');
+
+    // Direct matched mutation write publishes MatchedMutationSettlementDTO.
+    check($commandRepository->updateValue(new UpdateSettingValueCommand('page_size', '25')) === true, 'direct updateValue returns true');
+    $directSettlement = $commandRepository->lastSettlement();
+    check(
+        $directSettlement instanceof MatchedMutationSettlementDTO
+        && $directSettlement->disposition === MatchedMutationDispositionEnum::IdleConfirmed,
+        'direct updateValue must publish IdleConfirmed matched mutation settlement',
+    );
+    check($commandRepository->updateValue(new UpdateSettingValueCommand('page_size', '20')) === true, 'restore page_size to 20');
 
     $page = $admin->list(1, 10, null, []);
     check($page['pagination']['total'] === 3 && $page['pagination']['filtered'] === 3, 'list counts');

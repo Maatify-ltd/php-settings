@@ -17,7 +17,7 @@ Enum/                   SettingValueTypeEnum
 Exception/              SettingsExceptionInterface, SettingsNotFoundException, SettingsInvalidArgumentException, SettingsStorageException, SettingsStorageErrorCodeEnum
 Management/Command/     UpdateSettingValueCommand
 Management/Service/     SettingManagementService, SettingValueTypeProviderInterface, DefaultSettingValueTypeProvider
-Repository/             SettingQueryRepositoryInterface, SettingCommandRepositoryInterface
+Repository/             SettingQueryRepositoryInterface, SettingCommandRepositoryInterface, GuardedSettingCommandRepositoryInterface
 Repository/Pdo/         PdoSettingQueryRepository, PdoSettingCommandRepository
 Testing/                InMemorySettingValueService, InMemorySettingQueryRepository
 ```
@@ -66,11 +66,11 @@ Only a missing key falls back in the `getOrDefault*` methods; any other failure 
 | Method | Returns | Behavior |
 |---|---|---|
 | `getByKey(string $settingKey)` | `SettingDTO` | The full detail. Throws `SettingsNotFoundException` for a missing key. |
-| `updateValue(UpdateSettingValueCommand $command)` | `void` | Checks in order: the setting exists (`SettingsNotFoundException`), it is editable (`SettingsInvalidArgumentException::keyNotEditable`), the value satisfies the declared type through the type provider (`SettingsInvalidArgumentException`); only then writes. A row that disappears between the check and the write raises `SettingsNotFoundException`. The declared type is never changed. |
+| `updateValue(UpdateSettingValueCommand $command)` | `void` | Checks in order: the setting exists (`SettingsNotFoundException`), it is editable (`SettingsInvalidArgumentException::keyNotEditable`), the value satisfies the declared type through the type provider (`SettingsInvalidArgumentException`); only then writes. When `$commandRepo` implements `GuardedSettingCommandRepositoryInterface` (as the official `PdoSettingCommandRepository` does), the locking read, validation callback, and guarded `UPDATE` execute atomically inside one transactional scope without consulting `$queryRepo`. For custom `SettingCommandRepositoryInterface` implementations that do not implement the optional guarded interface, the legacy `$queryRepo->findByKey()` then `$commandRepo->updateValue()` sequence is preserved, and a row disappearing between check and write raises `SettingsNotFoundException`. The declared type is never changed. |
 | `list(int $page, int $perPage, ?string $globalSearch, array $columnFilters)` | `array{data: list<SettingListItemDTO>, pagination: array{page: int, per_page: int, total: int, filtered: int}}` | Delegates to the query repository; see the repository contract below. |
 | `listAsKeyValue()` | `array<string, string>` | Every setting as `setting_key => setting_value`. |
 
-The service performs no authorization, auditing or transaction handling.
+The service performs no authorization or auditing. Transaction ownership for writes belongs to the configured command repository (see the Write Workflow, Ownership & Failure Contract below).
 
 ### `Management\Command\UpdateSettingValueCommand` (final readonly)
 
@@ -92,9 +92,13 @@ The service performs no authorization, auditing or transaction handling.
 - `list(int $page, int $perPage, ?string $globalSearch, array $columnFilters): array{...}`: one page ordered by identity ascending with `page`, `per_page`, `total` (every setting) and `filtered` (those matching the search and filters). Page and size are one-based and at least 1; values below 1 are rejected with `SettingsInvalidArgumentException` before any storage query. Which fields the search covers, how a whitespace-only search is handled and which column filters are supported are repository-dependent; an implementation may reject filters it does not support by throwing a `\LogicException`.
 - `listAsKeyValue(): array<string, string>`
 
-`Repository\SettingCommandRepositoryInterface`: `updateValue(UpdateSettingValueCommand $command): bool`, true when a setting with the command's key exists (even if the value was identical), false when none exists.
+`Repository\SettingCommandRepositoryInterface`: `updateValue(UpdateSettingValueCommand $command): bool`, true when a setting with the command's key exists and the write settled (even if the value was identical), false only for a confirmed missing key.
 
-`Repository\Pdo\PdoSettingQueryRepository` and `Repository\Pdo\PdoSettingCommandRepository` (final): `__construct(PDO $pdo)`. They require a connection with `PDO::ERRMODE_EXCEPTION` and the table of `schema/settings.sql`; they open no transaction, do not mutate caller PDO attributes, and do not close the connection.
+`Repository\GuardedSettingCommandRepositoryInterface` (optional additive extension of `SettingCommandRepositoryInterface`): `updateValueGuarded(UpdateSettingValueCommand $command, callable $validate): bool`. Locks the target row, passes the locked `SettingDTO` to `$validate` (`callable(SettingDTO): void`), and updates only `setting_value` when validation succeeds. Custom `SettingCommandRepositoryInterface` implementations are not required to implement this interface; `SettingManagementService` dispatches to it automatically when available and preserves legacy read-then-write delegation otherwise. The `$validate` callback must perform pure validation only (no SQL or I/O on the connection, no reentrant calls into the repository, no transaction control, and no external side effects).
+
+`Repository\Pdo\PdoSettingQueryRepository` (final): `__construct(PDO $pdo)`. Requires a connection with `PDO::ERRMODE_EXCEPTION` and the table of `schema/settings.sql`; opens no transaction, does not mutate caller PDO attributes, and does not close the connection.
+
+`Repository\Pdo\PdoSettingCommandRepository` (final, implements `GuardedSettingCommandRepositoryInterface`): `__construct(PDO $pdo, ?string $schema = null)`. Also exposes `lastSettlement(): MatchedMutationSettlementDTO|TransactionAttemptSettlementDTO|null` for reading the immutable shared settlement receipt of the most recent write invocation without I/O. Does not mutate caller PDO attributes or session variables, and does not close the connection.
 
 PDO query behavior:
 
@@ -102,7 +106,11 @@ PDO query behavior:
 - `list()` delegates total count, filtered count, `ORDER BY id ASC`, and `LIMIT`/`OFFSET` execution to `Maatify\PhpPersistence\Pagination\Repository\PdoPaginator::paginate()` from the published [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) (`^1.1`) package. The search is a substring match (`LIKE`, wildcards not escaped) on the key or the administrator note, trimmed first, so null, the empty string and whitespace only apply no search; filters `id`, `is_admin_editable` and `value_type` are exact, `key` and `admin_note` are substrings, other filter keys are ignored; values are bound parameters. Any positive `$perPage` is honored (no silent 200 cap). A positive `$page` past the end (including `$page > 1` when `filtered === 0`) returns an empty `data` list with the requested `page` and counts. `$page < 1` or `$perPage < 1` is rejected before SQL with `SettingsInvalidArgumentException`.
 - Direct reads (`findByKey`, `listAsKeyValue`) verify statement execution and result status fail-closed: `null` is returned only after a successful read with no matching row, and `[]` only after a successful empty `listAsKeyValue()` read. Stored rows are hydrated fail-closed: `id` must be an integer or pure decimal representation within `INT UNSIGNED` (`0..4294967295`), `is_admin_editable` must be `0`, `1`, `'0'`, or `'1'`, `admin_note` must be present and either `string` or `null` (a missing column is not treated as `null`), and all other columns must be present strings (`value_type` accepts any string including custom types; `setting_value` accepts `''`). Malformed rows raise `SettingsStorageException` (`SETTINGS_STORAGE_MALFORMED_ROW`) without leaking setting values.
 
-PDO command behavior: the key is matched through the column collation; an identical value reports no changed row, so a second query confirms the key exists.
+PDO command behavior:
+
+- `updateValue()` (low-level direct write, no editability or value-type enforcement) verifies `PDO::ERRMODE_EXCEPTION`, resolves the active schema via `SELECT DATABASE()` when no explicit trusted `$schema` was passed at construction (validating SQLSTATE `00000`, single-row EOF, cursor release, and SQL identifier syntax; never caching across calls), and delegates to a fresh `Maatify\PhpPersistence\Transaction\Repository\PdoSafeMatchedMutationAttempt::runByIdentity()` with `SafeMatchedIdentityMutationPlan` on `maa_settings_settings` (`setting_key` as `MatchedMutationIdentityDomain::text()`, writable column `setting_value`). The key is matched through the column collation without casting or case-folding. Returns `true` for a matched row (including an identical-value no-op, which leaves `updated_at` untouched) and `false` only for a confirmed missing key after settlement.
+- `updateValueGuarded()` (used automatically by `SettingManagementService::updateValue()`) verifies `PDO::ERRMODE_EXCEPTION` and runs inside a fresh `Maatify\PhpPersistence\Transaction\Repository\PdoTransactionAttempt::runWithDecision()` scope: verifies strict SQL mode (`STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES`), executes `SELECT ... WHERE setting_key = :setting_key FOR UPDATE` with fail-closed hydration (`PdoSettingRowHydrator`), EOF and cursor release, invokes `$validate($setting)` against the locked `SettingDTO`, and executes a guarded `UPDATE` of `setting_value` only, matched by `id`, `setting_key`, `is_admin_editable`, and exact case-sensitive `value_type`. On a zero-row `UPDATE`, a PK readback confirms the locked row still matches every predicate and already holds the requested value; any contradiction raises `SettingsStorageException` (`SETTINGS_STORAGE_WRITE_FAILED`). Confirmed absence discards the local scope without calling `$validate` and returns `false`.
+- `lastSettlement()` returns the actual shared `MatchedMutationSettlementDTO` (from `updateValue()`) or `TransactionAttemptSettlementDTO` (from `updateValueGuarded()`) of the most recent completed write, or `null` before any write, while a write is in progress, or if a write failed before the shared attempt ran. Reentrant writes on the same repository instance are rejected before resetting `$lastSettlement` with `SettingsStorageException` (`SETTINGS_REENTRANT_WRITE_REJECTED`). `null` is never clearance to assume connection health.
 
 ### DTOs
 
@@ -110,11 +118,11 @@ All final readonly and `JsonSerializable`, serializing with the snake_case colum
 
 ### Exceptions
 
-`Exception\SettingsExceptionInterface` marks the package's exceptions (`SettingsNotFoundException`, `SettingsInvalidArgumentException`, `SettingsStorageException`); it is not implemented by `\PDOException`, by shared persistence exceptions such as `Maatify\PhpPersistence\Pagination\Exception\PaginationExecutionException`, by the `\ValueError` of `SettingValueTypeEnum::fromValue`, or by the `\LogicException` of the in-memory double.
+`Exception\SettingsExceptionInterface` marks the package's exceptions (`SettingsNotFoundException`, `SettingsInvalidArgumentException`, `SettingsStorageException`); it is not implemented by `\PDOException`, by shared persistence exceptions implementing `Maatify\PhpPersistence\Exception\PhpPersistenceExceptionInterface` (such as `PaginationExecutionException`, `InvalidTransactionConfigurationException`, `MatchedMutationExecutionException`, and `TransactionExecutionException`), by the `\ValueError` of `SettingValueTypeEnum::fromValue`, by custom `SettingValueTypeProviderInterface` throwables, or by the `\LogicException` of the in-memory double.
 
 - `Exception\SettingsNotFoundException` (HTTP 404 semantics through `maatify/exceptions`): `withKey(string $key)`.
 - `Exception\SettingsInvalidArgumentException` (HTTP 400 semantics): `emptyField`, `keyNotEditable`, `invalidValueType`, `invalidValueForType`, `invalidPaginationPage`, `invalidPaginationPerPage`.
-- `Exception\SettingsStorageException` (HTTP 500, `SYSTEM` category, unsafe for direct end-user exposure, through `SystemMaatifyException`): `unsupportedPdoErrorMode`, `statementFailed`, `malformedRow`, carrying settings-owned `Exception\SettingsStorageErrorCodeEnum` codes (`SETTINGS_PDO_ERROR_MODE_REQUIRED`, `SETTINGS_STORAGE_READ_FAILED`, `SETTINGS_STORAGE_MALFORMED_ROW`). Original `\PDOException` and shared persistence exceptions propagate unchanged without wrapping.
+- `Exception\SettingsStorageException` (HTTP 500, `SYSTEM` category, unsafe for direct end-user exposure, through `SystemMaatifyException`): `unsupportedPdoErrorMode`, `statementFailed`, `malformedRow`, `writeStatementFailed`, `writeGuardContradiction`, `strictSqlModeRequired`, `schemaResolutionFailed`, `reentrantWrite`, carrying settings-owned `Exception\SettingsStorageErrorCodeEnum` codes (`SETTINGS_PDO_ERROR_MODE_REQUIRED`, `SETTINGS_STORAGE_READ_FAILED`, `SETTINGS_STORAGE_MALFORMED_ROW`, `SETTINGS_STORAGE_WRITE_FAILED`, `SETTINGS_STRICT_SQL_MODE_REQUIRED`, `SETTINGS_SCHEMA_RESOLUTION_FAILED`, `SETTINGS_REENTRANT_WRITE_REJECTED`). Original `\PDOException`, shared persistence exceptions, and custom type-provider throwables propagate unchanged without wrapping.
 
 ### Test support
 
@@ -152,6 +160,45 @@ Caller input (key or page / perPage / globalSearch / columnFilters)
 | Database driver error in `PDO::ERRMODE_EXCEPTION` | `\PDOException` (unchanged) | Not `SettingsExceptionInterface` | Never falls back; propagates |
 | Statement or result failure managed by `PdoPaginator` inside `list()` | `PaginationExecutionException` (unchanged; follows shared [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) contract) | Not `SettingsExceptionInterface` | N/A |
 | Column filter passed to `InMemorySettingQueryRepository::list()` | `\LogicException` (unchanged) | Not `SettingsExceptionInterface` | N/A |
+
+## Write Workflow, Ownership & Failure Contract
+
+### Write workflows
+
+1. **Guarded management write (official PDO path):**
+   `SettingManagementService::updateValue($command)` -> `PdoSettingCommandRepository::updateValueGuarded($command, $validate)` -> fresh `PdoTransactionAttempt::runWithDecision()` -> strict SQL mode check -> `SELECT ... FOR UPDATE` + fail-closed hydration -> pure validation callback (editability, then `SettingValueTypeProviderInterface::validate()`) -> guarded `UPDATE` on `setting_value` only -> settlement (`apply(true)` or `discard(false)`). `$queryRepo` is not consulted for the write decision.
+2. **Direct low-level write (`PdoSettingCommandRepository::updateValue()`):**
+   Verifies `PDO::ERRMODE_EXCEPTION`, resolves schema (`SELECT DATABASE()` or explicit constructor `$schema`), and delegates to a fresh `PdoSafeMatchedMutationAttempt::runByIdentity()`. Does not enforce editability or value-type rules.
+3. **Custom non-guarded command repository (`SettingCommandRepositoryInterface` without `GuardedSettingCommandRepositoryInterface`):**
+   `SettingManagementService::updateValue()` preserves the legacy sequence (`$queryRepo->findByKey()` -> editability check -> `$typeProvider->validate()` -> `$commandRepo->updateValue()`). The official atomic write guarantee applies only to `PdoSettingCommandRepository`; custom repositories remain supported as-is, and the consuming Host is responsible for providing equivalent serialization, transaction, or locking guarantees across its own query and command implementations.
+
+### Connection prerequisites, ownership, and settlement
+
+- **PDO operational prerequisites (operational delta for `PdoSettingCommandRepository`):** callers must supply an eligible native `PDO` or `Pdo\Mysql` (`mysql` driver, non-persistent, default statement class, `PDO::ERRMODE_EXCEPTION`, `Pdo\Mysql::ATTR_MULTI_STATEMENTS => false` at construction), running on a strict SQL session (`STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES`), InnoDB `READ COMMITTED` or `REPEATABLE READ` read-write mode, `foreign_key_checks=1`, `unique_checks=1`, and serialized single-owner use without switching schema or session state mid-operation. The library never mutates PDO attributes or session settings and never falls back to an unguarded write when a precondition is violated.
+- **Owned vs caller-owned transactions:** on an eligible idle connection with server autocommit enabled, the write owns one bounded transaction (committed or rolled back explicitly without chain or release). Inside an active caller-owned transaction, the write joins via an operation savepoint and never ends the outer transaction; a successful return means the change is **pending** in the Host transaction (not durable until the Host commits), and a local refusal/failure undoes only the local savepoint without rolling back unrelated prior Host work when local undo is confirmed.
+- **No-op vs changed vs missing:** an identical value returns `true` (void on `SettingManagementService`) and leaves `updated_at` unchanged; a different value returns `true` and refreshes `updated_at`; only a confirmed missing key returns `false` (and raises `SettingsNotFoundException` in `SettingManagementService`). Works identically under both `Pdo\Mysql::ATTR_FOUND_ROWS => false` and `true`.
+- **Inspecting settlement before further SQL:** even when calling `SettingManagementService::updateValue()`, keep a reference to `PdoSettingCommandRepository` and inspect `$commandRepo->lastSettlement()` after every return or throw before issuing any further SQL on the PDO:
+  - `TransactionAttemptHostActionEnum::StopAndReconcileConnection` or `MatchedMutationDispositionEnum::DiscardRequired`: stop all SQL and activity on this PDO and any alias immediately; do not issue rollback, retry, or fallback; retire/reconcile the connection in the Host.
+  - `TransactionAttemptHostActionEnum::ResolveHostScope`: the same session was observed; the Host must resolve its own enclosing transaction scope before sending further SQL.
+  - `MatchedMutationDispositionEnum::NoAccess` or `null` from `lastSettlement()`: never clearance to assume connection health.
+  - No atomicity guarantee is claimed for ineligible connections, non-transactional effects, or concurrent raw alias activity.
+
+### Write failure table
+
+| Failure condition | Exception | Marker / code |
+|---|---|---|
+| Key does not exist (confirmed absence) | `SettingsNotFoundException` (`SettingManagementService`) or `false` (`PdoSettingCommandRepository`) | `SettingsExceptionInterface` (404) / `bool` |
+| Setting is not admin-editable (`is_admin_editable = 0`) | `SettingsInvalidArgumentException::keyNotEditable` | `SettingsExceptionInterface` (400) |
+| Value violates declared type or type is unknown to default provider | `SettingsInvalidArgumentException` (or custom provider throwable unchanged) | `SettingsExceptionInterface` (400) or provider type |
+| PDO connection not in `PDO::ERRMODE_EXCEPTION` (or unverifiable) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_PDO_ERROR_MODE_REQUIRED` (500) |
+| Session not in strict SQL mode (`updateValueGuarded`) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_STRICT_SQL_MODE_REQUIRED` (500) |
+| Active schema cannot be resolved or is not a valid SQL identifier (`updateValue`) | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_SCHEMA_RESOLUTION_FAILED` (500) |
+| Reentrant write on the same `PdoSettingCommandRepository` instance | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_REENTRANT_WRITE_REJECTED` (500) |
+| Non-throwing write statement/cursor failure or guarded `UPDATE` contradiction | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_STORAGE_WRITE_FAILED` (500) |
+| Malformed stored row during guarded locking read or readback | `SettingsStorageException` | `SettingsExceptionInterface` / `SETTINGS_STORAGE_MALFORMED_ROW` (500) |
+| Ineligible connection, non-strict mode on `updateValue`, invalid explicit `$schema`, or invalid ownership state | `InvalidTransactionConfigurationException` (unchanged) | Not `SettingsExceptionInterface` (`PhpPersistenceExceptionInterface`) |
+| Unconfirmed matched mutation or transaction execution/settlement | `MatchedMutationExecutionException` / `TransactionExecutionException` (unchanged) | Not `SettingsExceptionInterface` (`PhpPersistenceExceptionInterface`) |
+| Database driver error (e.g. value longer than 255 characters in strict mode) | `\PDOException` (unchanged) | Not `SettingsExceptionInterface` |
 
 ## Security and trust boundaries
 

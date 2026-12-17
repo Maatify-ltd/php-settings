@@ -4,16 +4,22 @@ declare(strict_types=1);
 
 namespace Maatify\Settings\Tests\Unit\Management\Service;
 
-use Maatify\Settings\Management\Command\UpdateSettingValueCommand;
-use Maatify\Settings\Repository\SettingCommandRepositoryInterface;
-use Maatify\Settings\Repository\SettingQueryRepositoryInterface;
-use Maatify\Settings\Management\Service\SettingManagementService;
-use Maatify\Settings\Exception\SettingsInvalidArgumentException;
-use Maatify\Settings\Exception\SettingsNotFoundException;
+use Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException;
 use Maatify\Settings\DTO\SettingDTO;
 use Maatify\Settings\DTO\SettingListItemDTO;
+use Maatify\Settings\Exception\SettingsInvalidArgumentException;
+use Maatify\Settings\Exception\SettingsNotFoundException;
+use Maatify\Settings\Exception\SettingsStorageException;
+use Maatify\Settings\Management\Command\UpdateSettingValueCommand;
+use Maatify\Settings\Management\Service\SettingManagementService;
+use Maatify\Settings\Management\Service\SettingValueTypeProviderInterface;
+use Maatify\Settings\Repository\GuardedSettingCommandRepositoryInterface;
+use Maatify\Settings\Repository\SettingCommandRepositoryInterface;
+use Maatify\Settings\Repository\SettingQueryRepositoryInterface;
+use PDOException;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 final class SettingManagementServiceTest extends TestCase
 {
@@ -273,6 +279,225 @@ final class SettingManagementServiceTest extends TestCase
 
         $command = new UpdateSettingValueCommand('app_name', 'any value');
         $this->service->updateValue($command);
+    }
 
+    public function testGuardedRepositoryDispatchesWithoutCallingQueryRepositoryAndValidatesOnce(): void
+    {
+        $lockedDto = new SettingDTO(
+            id: 10,
+            settingKey: 'maintenance',
+            settingValue: '0',
+            valueType: 'bool',
+            isAdminEditable: true,
+            adminNote: null,
+            createdAt: '2026-05-11 10:00:00',
+            updatedAt: '2026-05-11 10:00:00',
+        );
+
+        $queryRepo = $this->createMock(SettingQueryRepositoryInterface::class);
+        $queryRepo->expects(self::never())->method('findByKey');
+
+        $validationCalls = 0;
+        $provider = new class ($validationCalls) implements SettingValueTypeProviderInterface {
+            public function __construct(private int &$calls) {}
+
+            public function all(): array
+            {
+                return ['bool'];
+            }
+
+            public function isValid(string $type): bool
+            {
+                return $type === 'bool';
+            }
+
+            public function label(string $type): string
+            {
+                return 'Boolean';
+            }
+
+            public function validate(string $value, string $type): void
+            {
+                $this->calls++;
+                if ($value !== '0' && $value !== '1') {
+                    throw SettingsInvalidArgumentException::invalidValueForType($value, $type);
+                }
+            }
+        };
+
+        $commandRepo = new class ($lockedDto) implements GuardedSettingCommandRepositoryInterface {
+            public bool $wrote = false;
+            public bool $legacyUpdateCalled = false;
+
+            public function __construct(private readonly ?SettingDTO $locked) {}
+
+            public function updateValue(UpdateSettingValueCommand $command): bool
+            {
+                $this->legacyUpdateCalled = true;
+
+                return true;
+            }
+
+            public function updateValueGuarded(UpdateSettingValueCommand $command, callable $validate): bool
+            {
+                if ($this->locked === null) {
+                    return false;
+                }
+
+                $validate($this->locked);
+                $this->wrote = true;
+
+                return true;
+            }
+        };
+
+        $service = new SettingManagementService($commandRepo, $queryRepo, $provider);
+        $service->updateValue(new UpdateSettingValueCommand('maintenance', '1'));
+
+        self::assertTrue($commandRepo->wrote);
+        self::assertFalse($commandRepo->legacyUpdateCalled);
+        self::assertSame(1, $validationCalls);
+    }
+
+    public function testGuardedRepositoryMissingKeyThrowsNotFoundWithoutInvokingValidation(): void
+    {
+        $queryRepo = $this->createMock(SettingQueryRepositoryInterface::class);
+        $queryRepo->expects(self::never())->method('findByKey');
+
+        $provider = $this->createMock(SettingValueTypeProviderInterface::class);
+        $provider->expects(self::never())->method('validate');
+
+        $commandRepo = new class implements GuardedSettingCommandRepositoryInterface {
+            public function updateValue(UpdateSettingValueCommand $command): bool
+            {
+                return false;
+            }
+
+            public function updateValueGuarded(UpdateSettingValueCommand $command, callable $validate): bool
+            {
+                return false;
+            }
+        };
+
+        $service = new SettingManagementService($commandRepo, $queryRepo, $provider);
+
+        $this->expectException(SettingsNotFoundException::class);
+        $this->expectExceptionMessage('Setting with key [missing] not found.');
+
+        $service->updateValue(new UpdateSettingValueCommand('missing', '1'));
+    }
+
+    public function testGuardedRepositoryNotEditableRejectsBeforeTypeValidationAndDoesNotWrite(): void
+    {
+        $lockedDto = new SettingDTO(1, 'locked', '0', 'int', false, null, '2026-05-11 10:00:00', '2026-05-11 10:00:00');
+        $queryRepo = $this->createMock(SettingQueryRepositoryInterface::class);
+        $queryRepo->expects(self::never())->method('findByKey');
+
+        $provider = $this->createMock(SettingValueTypeProviderInterface::class);
+        $provider->expects(self::never())->method('validate');
+
+        $commandRepo = new class ($lockedDto) implements GuardedSettingCommandRepositoryInterface {
+            public bool $wrote = false;
+
+            public function __construct(private readonly SettingDTO $locked) {}
+
+            public function updateValue(UpdateSettingValueCommand $command): bool
+            {
+                return true;
+            }
+
+            public function updateValueGuarded(UpdateSettingValueCommand $command, callable $validate): bool
+            {
+                $validate($this->locked);
+                $this->wrote = true;
+
+                return true;
+            }
+        };
+
+        $service = new SettingManagementService($commandRepo, $queryRepo, $provider);
+
+        try {
+            $service->updateValue(new UpdateSettingValueCommand('locked', 'not-an-int'));
+            self::fail('Expected SettingsInvalidArgumentException.');
+        } catch (SettingsInvalidArgumentException $exception) {
+            self::assertStringContainsString('not editable', $exception->getMessage());
+            self::assertFalse($commandRepo->wrote);
+        }
+    }
+
+    public function testGuardedRepositoryInvalidValueRejectsWithoutWritingAndPreservesCustomProviderThrowable(): void
+    {
+        $lockedDto = new SettingDTO(1, 'custom', 'a', 'custom', true, null, '2026-05-11 10:00:00', '2026-05-11 10:00:00');
+        $queryRepo = $this->createMock(SettingQueryRepositoryInterface::class);
+        $queryRepo->expects(self::never())->method('findByKey');
+
+        $customThrowable = new RuntimeException('custom provider rejection');
+        $provider = $this->createMock(SettingValueTypeProviderInterface::class);
+        $provider->expects(self::once())->method('validate')->with('bad', 'custom')->willThrowException($customThrowable);
+
+        $commandRepo = new class ($lockedDto) implements GuardedSettingCommandRepositoryInterface {
+            public bool $wrote = false;
+
+            public function __construct(private readonly SettingDTO $locked) {}
+
+            public function updateValue(UpdateSettingValueCommand $command): bool
+            {
+                return true;
+            }
+
+            public function updateValueGuarded(UpdateSettingValueCommand $command, callable $validate): bool
+            {
+                $validate($this->locked);
+                $this->wrote = true;
+
+                return true;
+            }
+        };
+
+        $service = new SettingManagementService($commandRepo, $queryRepo, $provider);
+
+        try {
+            $service->updateValue(new UpdateSettingValueCommand('custom', 'bad'));
+            self::fail('Expected custom provider throwable.');
+        } catch (RuntimeException $caught) {
+            self::assertSame($customThrowable, $caught);
+            self::assertFalse($commandRepo->wrote);
+        }
+    }
+
+    public function testGuardedRepositoryStorageAndDriverFailuresPropagateUnchangedNeverAsNotFound(): void
+    {
+        $failures = [
+            SettingsStorageException::writeStatementFailed('updateValueGuarded', 'lockRead:execute'),
+            new PDOException('driver failure'),
+            new TransactionExecutionException('shared transaction failure'),
+        ];
+
+        foreach ($failures as $expected) {
+            $queryRepo = $this->createMock(SettingQueryRepositoryInterface::class);
+            $commandRepo = new class ($expected) implements GuardedSettingCommandRepositoryInterface {
+                public function __construct(private readonly \Throwable $failure) {}
+
+                public function updateValue(UpdateSettingValueCommand $command): bool
+                {
+                    throw $this->failure;
+                }
+
+                public function updateValueGuarded(UpdateSettingValueCommand $command, callable $validate): bool
+                {
+                    throw $this->failure;
+                }
+            };
+
+            $service = new SettingManagementService($commandRepo, $queryRepo);
+
+            try {
+                $service->updateValue(new UpdateSettingValueCommand('maintenance', '1'));
+                self::fail('Expected failure to propagate.');
+            } catch (\Throwable $caught) {
+                self::assertSame($expected, $caught);
+            }
+        }
     }
 }
