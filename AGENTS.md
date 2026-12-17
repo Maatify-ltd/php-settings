@@ -1,6 +1,6 @@
 # Repository Instructions
 
-Before planning, execution, or review, read the [AI Collaboration Workflow](docs/php-engineering-standards/standards/ai/AI_COLLABORATION_WORKFLOW_AR.md) in full.
+Resolve governing authority from this file, [STANDARDS_MANIFEST.md](docs/php-engineering-standards/STANDARDS_MANIFEST.md), and the [Decision Index](docs/decisions/DECISIONS_INDEX.md), and read the core role/authority, applicability, and task-applicable clauses of [AI Collaboration Workflow](docs/php-engineering-standards/standards/ai/AI_COLLABORATION_WORKFLOW_AR.md) in their full meaning through the context lifecycle (§7.1) and [Standards Adoption Standard §10.1](docs/php-engineering-standards/standards/STANDARDS_ADOPTION_STANDARD_AR.md), carrying the accumulated applicable set across material triggers (preserving full coverage when strict release acceptance applies).
 
 For the applicable standards, pinned operational assets, and completed adoption state, use [STANDARDS_MANIFEST.md](docs/php-engineering-standards/STANDARDS_MANIFEST.md). Normal engineering tasks reconcile locally from the manifest and pinned standards/assets without upstream access ([Standards Adoption Standard §10.1](docs/php-engineering-standards/standards/STANDARDS_ADOPTION_STANDARD_AR.md)); Adoption, Upgrade, or Manifest Validation must follow [Standards Adoption Standard §10.2](docs/php-engineering-standards/standards/STANDARDS_ADOPTION_STANDARD_AR.md).
 

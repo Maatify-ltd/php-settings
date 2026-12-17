@@ -35,7 +35,7 @@ Framework-agnostic PHP library for typed application runtime settings on MySQL/M
 
 ## Installation
 
-`maatify/php-settings` is not published to a Composer registry yet; the first release is prepared as the release candidate `1.0.0-rc.1`. Until it is published there is no registry install command to run, and the package is consumed from source from this standalone repository.
+`maatify/php-settings` is not published to a Composer registry yet; the first release is prepared as the release candidate `1.0.0-rc.1`. Until it is published there is no registry install command to run, and the package is available for consumption from source in this standalone repository.
 
 Install the schema once into your database. The package ships no seed rows: your application inserts the keys it needs.
 

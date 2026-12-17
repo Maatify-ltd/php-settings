@@ -49,7 +49,7 @@ These are the final Stage 2 applicable standards for the two activations at `/`.
 | `std-php-source-documentation` | `1.0.0` | [PHP_SOURCE_DOCUMENTATION_STANDARD.md](standards/php/PHP_SOURCE_DOCUMENTATION_STANDARD.md) | Direct requirement of `composer-package` at `/`; the package owns manually maintained PHP source |
 | `std-php-coding-style` | `1.1.0` | [PHP_CODING_STYLE_STANDARD.md](standards/php/PHP_CODING_STYLE_STANDARD.md) | Direct requirement of `composer-package` at `/`; the package owns manually maintained PHP code |
 | `std-documentation-lifecycle` | `3.1.1` | [DOCUMENTATION_LIFECYCLE_STANDARD_AR.md](standards/governance/DOCUMENTATION_LIFECYCLE_STANDARD_AR.md) | Direct requirement of both active profiles; the package owns durable documentation and governance records |
-| `std-public-contract-evolution` | `1.2.0` | [PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md](standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md) | Direct requirement of both active profiles; public repository exposing a documented PHP runtime API and behavioral contract from source |
+| `std-public-contract-evolution` | `1.2.0` | [PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md](standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md) | Direct requirement of both active profiles; public repository exposing a documented PHP runtime API and behavioral contract available for consumption from source |
 | `std-decision-governance` | `1.1.0` | [DECISION_GOVERNANCE_STANDARD_AR.md](standards/governance/DECISION_GOVERNANCE_STANDARD_AR.md) | Direct requirement of `repository-governance` at `/` |
 | `std-ai-collaboration-workflow` | `14.0.0` | [AI_COLLABORATION_WORKFLOW_AR.md](standards/ai/AI_COLLABORATION_WORKFLOW_AR.md) | Direct requirement of `repository-governance` at `/` |
 | `std-github-phase-stack-workflow` | `5.1.0` | [GITHUB_PHASE_STACK_WORKFLOW_AR.md](standards/GITHUB_PHASE_STACK_WORKFLOW_AR.md) | Direct requirement of `repository-governance` at `/` |
@@ -98,7 +98,7 @@ Stage 1 resolved the two active Profiles at the exact pinned Adoption Commit. Ne
 | `std-php-source-documentation` | `composer-package @ /` | Applicable; the package owns manually maintained PHP source. |
 | `std-php-coding-style` | `composer-package @ /` | Applicable; the package owns manually maintained PHP code. |
 | `std-documentation-lifecycle` | both activations | Applicable; the package owns durable documentation and governance records. |
-| `std-public-contract-evolution` | both activations | Applicable; the repository is public and its published documentation (`README.md`, `SETTINGS_PACKAGE_REFERENCE.md`) exposes a supported PHP runtime API and behavioral contract consumed from source (this does not claim versioned publication or a Stable release). |
+| `std-public-contract-evolution` | both activations | Applicable; the repository is public and its published documentation (`README.md`, `SETTINGS_PACKAGE_REFERENCE.md`) exposes a supported PHP runtime API and behavioral contract available for consumption from source (this does not claim versioned publication, a Stable release, or an existing consumer migration). |
 | `std-decision-governance` | `repository-governance @ /` | Applicable; direct governance requirement. |
 | `std-ai-collaboration-workflow` | `repository-governance @ /` | Applicable; direct governance requirement. |
 | `std-github-phase-stack-workflow` | `repository-governance @ /` | Applicable; direct governance requirement. |
