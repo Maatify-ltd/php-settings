@@ -1,0 +1,140 @@
+# Standalone verification for maatify/php-settings (CI_WORKFLOW_STANDARD).
+#
+# This workflow lives inside the package so it travels with it: at the root of
+# the extracted repository it is picked up as-is. Every job calls the package's
+# own Composer entry points (documented in README "Development"), so a developer
+# can run the same verification locally.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: php-settings-ci-${{ github.event.pull_request.number || github.ref }}
+  # Superseded pull-request runs are cancelled; default-branch runs never are.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  COMPOSER_NO_INTERACTION: "1"
+  PHP_EXTENSIONS: pdo, pdo_mysql, mbstring, xml, dom, xmlwriter, tokenizer, phar, openssl, curl
+
+jobs:
+  quality:
+    name: Quality (static, composer, audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Verify PHP patch floor and Composer capability
+        run: |
+          php scripts/verify-php-floor.php
+          scripts/verify-composer-capability.sh
+
+      - name: Validate and resolve dependencies (latest compatible)
+        run: |
+          composer validate --strict
+          composer update --prefer-dist --no-progress
+          composer check-platform-reqs
+
+      - name: Dependency-policy audit
+        run: composer audit --abandoned=fail
+
+      - name: Static checks (constraint boundary, syntax, whitespace, PHPStan max, code style)
+        run: composer check:static
+
+  workflow-lint:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Lint every workflow file (pinned, checksum-verified actionlint)
+        run: scripts/lint-workflows.sh .github/workflows
+
+  tests:
+    name: Tests (PHP ${{ matrix.php }}, ${{ matrix.dependencies }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { php: "8.4", dependencies: latest }
+          - { php: "8.4", dependencies: lowest }
+          - { php: "8.5", dependencies: latest }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Verify the installed PHP patch floor
+        run: php scripts/verify-php-floor.php
+
+      - name: Resolve dependencies
+        env:
+          DEPENDENCIES: ${{ matrix.dependencies }}
+        run: |
+          if [ "$DEPENDENCIES" = "lowest" ]; then
+            composer update --prefer-lowest --prefer-stable --prefer-dist --no-progress
+          else
+            composer update --prefer-dist --no-progress
+          fi
+          composer check-platform-reqs
+
+      - name: Unit suite (no infrastructure)
+        run: composer test:unit
+
+      - name: Integration suite (real MariaDB through the canonical Compose orchestration)
+        run: composer test:integration
+
+      - name: Consumer Verification Harness
+        run: composer verify:consumer
+
+      - name: Example smoke execution (every root example on a freshly installed schema)
+        run: composer verify:examples
+
+  gate:
+    name: Package CI gate
+    if: always()
+    needs: [quality, workflow-lint, tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every upstream job to have succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Upstream results: ${RESULTS}"
+          for result in ${RESULTS}; do
+            if [ "$result" != "success" ]; then
+              echo "A required job did not succeed (${result})" >&2
+              exit 1
+            fi
+          done

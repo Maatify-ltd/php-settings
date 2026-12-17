@@ -1,0 +1,88 @@
+# Usage Guide
+
+How to use `maatify/php-settings` from an application. The stable contract is the [Package Reference](../../SETTINGS_PACKAGE_REFERENCE.md); this guide shows the workflows. The package is in development and is not published yet; it targets the release candidate `1.0.0-rc.1`.
+
+## When to use this package
+
+Use it when your application needs a small set of runtime values that operators can change without a deployment (for example a maintenance flag, a page size or a retention period), kept in one database table with a declared type per value, read by key from code and edited through a guarded administrative operation.
+
+## Requirements
+
+- PHP `>=8.4.27 <8.5.0 || >=8.5.12 <8.6.0` with `ext-pdo` and `ext-pdo_mysql`
+- A MySQL-protocol database through PDO (verified on MariaDB 11.8) and a connection that uses `PDO::ERRMODE_EXCEPTION`
+- `maatify/exceptions` `^1.0`
+- The schema installed once: `mysql your_database < schema/settings.sql`
+
+## Non-goals
+
+- No caching: each read calls the configured repository, with no cache inside the service (with the PDO repository that is a database query). Cache in your application if you need it.
+- No authorization, auditing or rate limiting around the management operations.
+- No creation or deletion of settings through the API: your application inserts its own rows, and `UpdateSettingValueCommand` only changes the value of an existing one.
+- No seed data, no container or framework bindings, no secrets storage.
+
+## Capability map
+
+| Capability | Walkthrough | Example |
+|---|---|---|
+| Install the schema and own your keys | [Install the schema and own your keys](#install-the-schema-and-own-your-keys) | [01-read-values.php](../../examples/01-read-values.php) |
+| Read a value as string, bool or int | [Read a setting](#read-a-setting) | [01-read-values.php](../../examples/01-read-values.php) |
+| Change a value with validation | [Change a setting](#change-a-setting) | [02-update-values.php](../../examples/02-update-values.php) |
+| List, search, filter and paginate | [List and search settings](#list-and-search-settings) | [03-list-and-search.php](../../examples/03-list-and-search.php) |
+| Add an application-specific value type | [Add a custom value type](#add-a-custom-value-type) | [04-custom-type.php](../../examples/04-custom-type.php) |
+| Test application code without a database | [Test without a database](#test-without-a-database) | [05-test-with-in-memory-double.php](../../examples/05-test-with-in-memory-double.php) |
+
+Every walkthrough below follows the path `Input → Public Call → Result → Boundary`.
+
+## Install the schema and own your keys
+
+- **Input:** an empty database and `schema/settings.sql`.
+- **Public call:** run the SQL file once, then insert one row per setting your application needs: `setting_key` (unique, up to 64 characters), `setting_value` (a string up to 255 characters), `value_type` (for example `bool`), `is_admin_editable` (0 or 1) and an optional `admin_note`.
+- **Result:** the table `maa_settings_settings` with your rows.
+- **Boundary:** the package ships no rows and never creates or deletes a setting. Key lookup follows the key column's collation (case-insensitive, utf8mb4 unicode collation).
+
+## Read a setting
+
+- **Input:** a key. Build `SettingValueService` once over a `PdoSettingQueryRepository`.
+- **Public call:** `getValue`, `getString`, `getBool`, `getInt`, or `getOrDefault`, `getOrDefaultBool`, `getOrDefaultInt` when a missing key is an acceptable state.
+- **Result:** the stored value as a string, or a bool/int conversion of it.
+- **Boundary:** conversions are plain casts of the stored string and ignore the declared type: `getBool` is true when `(int)` of the string is 1 (`'1'`, `'01'`, `'1.5'`, `'1abc'`), false for `'0'`, `'true'`, `'2'` and the empty string; `getInt` returns 0 for non-numeric text. A missing key raises `SettingsNotFoundException`; only the `getOrDefault*` methods turn that into a fallback.
+
+See [example 01](../../examples/01-read-values.php).
+
+## Change a setting
+
+- **Input:** an `UpdateSettingValueCommand` with a non-blank key and the new value as a string.
+- **Public call:** `SettingManagementService::updateValue($command)`.
+- **Result:** `void`; the stored value changed, and a later read returns it.
+- **Boundary:** the checks run in order and nothing is written when one fails: the key must exist (`SettingsNotFoundException`), the setting must be editable (`SettingsInvalidArgumentException`), and the value must satisfy the declared type (`SettingsInvalidArgumentException`). The declared type itself is never changed. Authorization and auditing are the caller's responsibility.
+
+See [example 02](../../examples/02-update-values.php).
+
+## List and search settings
+
+- **Input:** a one-based page, a page size, an optional search text and optional column filters.
+- **Public call:** `SettingManagementService::list($page, $perPage, $search, $filters)`; `listAsKeyValue()` for the whole map; `getByKey($key)` for one setting's detail.
+- **Result:** `['data' => list<SettingListItemDTO>, 'pagination' => ['page', 'per_page', 'total', 'filtered']]`, ordered by identity ascending. Wrap `data` in `SettingCollectionDTO` for a JSON response.
+- **Boundary (shared):** `list` returns the requested page plus the counts; a page past the end returns an empty list with the counts. The remaining rules depend on the repository behind the service.
+- **PDO repository** (`PdoSettingQueryRepository`, the production path): the search matches the key or the administrator note as a substring; the filters `id`, `key`, `admin_note`, `is_admin_editable` and `value_type` combine with AND and other filter keys are ignored. `LIKE` wildcards typed by a user are not escaped. A page below 1 is rejected by the database. A whitespace-only search applies no search.
+- **In-memory double** (`InMemorySettingQueryRepository`, tests only): the search covers the key only, is not trimmed (whitespace is compared as text), and any column filter is rejected with a `LogicException`; a page below 1 is not rejected (it returns the first page).
+
+See [example 03](../../examples/03-list-and-search.php).
+
+## Add a custom value type
+
+- **Input:** a type identifier of your own (up to 16 characters, stored in `value_type`) and a rule for its values.
+- **Public call:** implement `SettingValueTypeProviderInterface` (`all`, `isValid`, `label`, `validate`), delegate the built-in types to `DefaultSettingValueTypeProvider`, and pass your provider as the third argument of `SettingManagementService`.
+- **Result:** updates to settings of your type are validated by your rule, built-in types keep their rules.
+- **Boundary:** the provider is consulted on writes only; reads never validate. Throw `SettingsInvalidArgumentException::invalidValueForType()` to refuse a value so callers can handle it like the built-in refusals.
+
+See [example 04](../../examples/04-custom-type.php).
+
+## Test without a database
+
+- **Input:** the settings your code under test reads, as a `key => string` array.
+- **Public call:** `InMemorySettingValueService::make([...])` returns the real `SettingValueService`; `InMemorySettingQueryRepository` backs it and can be used on its own.
+- **Result:** the production read path over in-memory rows.
+- **Boundary:** a test aid, not a runtime component. Keys are compared exactly (case-sensitive), the search covers the key only, column filters are rejected with a `LogicException`, and every setting is reported as an editable `int` with identity 1 by `findByKey`.
+
+See [example 05](../../examples/05-test-with-in-memory-double.php).

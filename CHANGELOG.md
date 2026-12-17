@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to this package are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [1.0.0-rc.1]
+
+First release candidate of the intended `1.0.0`. It is being prepared and is not published.
+
+### Added
+
+- Consumer API: `SettingValueService` reads a setting by key as a string, boolean or integer, with `getOrDefault*` variants that fall back only when the key is missing.
+- Management API: `SettingManagementService` reads one setting, lists settings with a global search, column filters and pagination, returns a key/value map, and updates a value only when the setting exists, is editable and the value satisfies its declared type.
+- Value types: `SettingValueTypeEnum` (`bool`, `int`, `string`, `date`, `datetime`), `DefaultSettingValueTypeProvider`, and the `SettingValueTypeProviderInterface` extension point for application-specific types.
+- DTOs and command: `SettingDTO`, `SettingListItemDTO`, `SettingCollectionDTO` and `UpdateSettingValueCommand`.
+- Persistence: `PdoSettingQueryRepository` and `PdoSettingCommandRepository` over the `maa_settings_settings` table, with the MySQL/MariaDB schema in `schema/settings.sql` (no seed rows; the consuming application owns its keys).
+- Exceptions: `SettingsNotFoundException` and `SettingsInvalidArgumentException` built on `maatify/exceptions`, marked by `SettingsExceptionInterface`.
+- Test support for consumers: `InMemorySettingValueService` and `InMemorySettingQueryRepository` in `Maatify\Settings\Testing`.
+- Documentation: README, Package Reference, Usage Guide, five runnable examples, `llms.txt`, security policy, contributing guide and code of conduct.
+- Verification: Unit and real-database Integration suites, a Consumer Verification Harness, example smoke execution, PHPStan level max, PHP-FIG PER Coding Style 3.1 verification and a standalone CI workflow.
