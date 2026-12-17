@@ -28,12 +28,15 @@ interface GuardedSettingCommandRepositoryInterface extends SettingCommandReposit
      *
      * When no setting has the command's key, `$validate` is not invoked and `false` is returned
      * after the atomic scope settles. When `$validate` throws, no update is issued and the
-     * throwable propagates unchanged after local rollback or savepoint undo.
+     * throwable propagates unchanged while the implementation attempts local rollback or savepoint
+     * undo; callers using {@see \Maatify\Settings\Repository\Pdo\PdoSettingCommandRepository} must
+     * inspect `lastSettlement()` before any further SQL to confirm cleanup and connection state.
      *
      * @param callable(SettingDTO): void $validate pure validation callback executed against the locked row
      *
      * @return bool true when the setting existed, passed validation, and the update settled
-     *              (including an identical-value no-op); false only for a confirmed missing key
+     *              (including an identical-value no-op; pending when inside a caller-owned
+     *              transaction); false only for a confirmed missing key
      */
     public function updateValueGuarded(UpdateSettingValueCommand $command, callable $validate): bool;
 }

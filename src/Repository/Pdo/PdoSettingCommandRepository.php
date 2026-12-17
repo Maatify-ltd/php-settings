@@ -41,14 +41,16 @@ use Throwable;
  * - Inside an active caller-owned transaction, each write joins via an operation savepoint and
  *   never ends the outer transaction; a successful result remains pending until the caller commits.
  * - Inspect {@see self::lastSettlement()} after every return or throw before issuing any further
- *   SQL on the connection, and follow the shared `disposition` / `hostAction` contract.
+ *   SQL on the connection, and follow the shared `disposition` / `hostAction` contract. Because the
+ *   original throwable is preserved even when cleanup cannot be confirmed, catching an exception
+ *   alone is never clearance to continue using the connection.
  */
 final class PdoSettingCommandRepository implements GuardedSettingCommandRepositoryInterface
 {
     private const TABLE_NAME = 'maa_settings_settings';
     private const IDENTIFIER_PATTERN = '/\A[A-Za-z_][A-Za-z_0-9]{0,63}\z/';
 
-    private readonly PdoSettingRowHydrator $hydrator;
+    private readonly PdoGuardedWriteExecutor $guardedExecutor;
     private readonly ?SafeMatchedIdentityMutationPlan $staticPlan;
     private bool $inFlight = false;
     private MatchedMutationSettlementDTO|TransactionAttemptSettlementDTO|null $lastSettlement = null;
@@ -65,7 +67,7 @@ final class PdoSettingCommandRepository implements GuardedSettingCommandReposito
         private readonly PDO $pdo,
         private readonly ?string $schema = null,
     ) {
-        $this->hydrator = new PdoSettingRowHydrator();
+        $this->guardedExecutor = new PdoGuardedWriteExecutor();
         $this->staticPlan = $schema !== null ? $this->buildPlan($schema) : null;
     }
 
@@ -79,7 +81,8 @@ final class PdoSettingCommandRepository implements GuardedSettingCommandReposito
      * `updated_at` is refreshed by the database only when the stored value actually changes.
      *
      * @return bool true when the setting existed and the matched mutation settled (including an
-     *              identical-value no-op); false only for a confirmed missing key
+     *              identical-value no-op; pending when inside a caller-owned transaction); false
+     *              only for a confirmed missing key
      *
      * @throws SettingsStorageException                 when `PDO::ERRMODE_EXCEPTION` is not active, a reentrant write is attempted, or the active schema cannot be resolved
      * @throws InvalidTransactionConfigurationException when connection settings or transaction state are ineligible for matched mutation
@@ -120,16 +123,21 @@ final class PdoSettingCommandRepository implements GuardedSettingCommandReposito
      * {@see SettingDTO}, and updates only `setting_value` within one
      * {@see PdoTransactionAttempt::runWithDecision()} scope.
      *
+     * When `$validate` or SQL throws, local rollback or savepoint undo is attempted by the shared
+     * transaction attempt while preserving the original throwable unchanged even if cleanup fails;
+     * inspect {@see self::lastSettlement()} before any further SQL to see what was confirmed.
+     *
      * @param callable(SettingDTO): void $validate pure validation callback (no SQL/I/O, no reentry, no transaction control)
      *
      * @return bool true when the setting existed, passed validation, and the update settled
-     *              (including an identical-value no-op); false only for a confirmed missing key
+     *              (including an identical-value no-op; pending when inside a caller-owned
+     *              transaction); false only for a confirmed missing key
      *
      * @throws SettingsStorageException                 when `PDO::ERRMODE_EXCEPTION` is not active, strict SQL mode is absent, a reentrant write is attempted, a statement/cursor check fails, the row is malformed, or the guarded UPDATE observes a contradiction
      * @throws InvalidTransactionConfigurationException when the connection or transaction state is ineligible for a transaction attempt
      * @throws TransactionExecutionException            when the shared transaction attempt cannot confirm session, savepoint, or transaction settlement
      * @throws \PDOException                            when the database driver throws
-     * @throws Throwable                                any throwable raised by `$validate` propagates unchanged after local rollback/undo
+     * @throws Throwable                                any throwable raised by `$validate` propagates unchanged; inspect {@see self::lastSettlement()} for confirmed cleanup state
      */
     public function updateValueGuarded(UpdateSettingValueCommand $command, callable $validate): bool
     {
@@ -144,21 +152,22 @@ final class PdoSettingCommandRepository implements GuardedSettingCommandReposito
         try {
             $this->assertExceptionErrorMode();
             $attempt = new PdoTransactionAttempt();
+            $tableReference = $this->tableReference();
 
             /** @var bool $updated */
             $updated = $attempt->runWithDecision(
                 $this->pdo,
-                function () use ($command, $validate): TransactionDecisionCommand {
-                    $this->assertStrictSqlMode('updateValueGuarded');
+                function () use ($command, $validate, $tableReference): TransactionDecisionCommand {
+                    $this->guardedExecutor->assertStrictSqlMode($this->pdo, 'updateValueGuarded');
 
-                    $setting = $this->lockSettingByKey($command->settingKey);
+                    $setting = $this->guardedExecutor->lockSettingByKey($this->pdo, $tableReference, $command->settingKey);
                     if ($setting === null) {
                         return TransactionDecisionCommand::discard(false);
                     }
 
                     $validate($setting);
 
-                    $this->executeGuardedUpdate($setting, $command->settingValue);
+                    $this->guardedExecutor->executeGuardedUpdate($this->pdo, $tableReference, $setting, $command->settingValue);
 
                     return TransactionDecisionCommand::apply(true);
                 },
@@ -259,230 +268,6 @@ final class PdoSettingCommandRepository implements GuardedSettingCommandReposito
         }
 
         return $schema;
-    }
-
-    private function assertStrictSqlMode(string $operation): void
-    {
-        $stmt = $this->pdo->query('SELECT @@SESSION.sql_mode');
-        if ($stmt === false) {
-            throw SettingsStorageException::writeStatementFailed($operation, 'strictSqlMode:query');
-        }
-
-        $sqlMode = $this->withinCursor(
-            $stmt,
-            $operation,
-            'strictSqlMode:closeCursor',
-            function () use ($stmt, $operation): mixed {
-                /** @var mixed $row */
-                $row = $stmt->fetch(PDO::FETCH_NUM);
-                $this->assertWriteStatementSucceeded($stmt, $operation, 'strictSqlMode:fetch');
-
-                if ($row === false || ! is_array($row) || count($row) !== 1) {
-                    throw SettingsStorageException::strictSqlModeRequired('session sql_mode could not be read');
-                }
-
-                /** @var mixed $extra */
-                $extra = $stmt->fetch(PDO::FETCH_NUM);
-                $this->assertWriteStatementSucceeded($stmt, $operation, 'strictSqlMode:eof');
-
-                if ($extra !== false) {
-                    throw SettingsStorageException::strictSqlModeRequired('session sql_mode probe returned more than one row');
-                }
-
-                return $row[0];
-            },
-        );
-
-        if (! is_string($sqlMode)) {
-            throw SettingsStorageException::strictSqlModeRequired('session sql_mode is not a string');
-        }
-
-        $modes = explode(',', $sqlMode);
-        $isStrict = in_array('STRICT_TRANS_TABLES', $modes, true)
-            || in_array('STRICT_ALL_TABLES', $modes, true);
-
-        if (! $isStrict) {
-            throw SettingsStorageException::strictSqlModeRequired('session is not in strict SQL mode');
-        }
-    }
-
-    private function lockSettingByKey(string $settingKey): ?SettingDTO
-    {
-        $sql = sprintf(
-            'SELECT `id`, `setting_key`, `setting_value`, `value_type`, `is_admin_editable`, `admin_note`, `created_at`, `updated_at`'
-            . ' FROM %s WHERE `setting_key` = :setting_key FOR UPDATE',
-            $this->tableReference(),
-        );
-
-        $stmt = $this->pdo->prepare($sql);
-        if ($stmt === false) {
-            throw SettingsStorageException::writeStatementFailed('updateValueGuarded', 'lockRead:prepare');
-        }
-
-        return $this->withinCursor(
-            $stmt,
-            'updateValueGuarded',
-            'lockRead:closeCursor',
-            function () use ($stmt, $settingKey): ?SettingDTO {
-                if (! $stmt->execute(['setting_key' => $settingKey])) {
-                    throw SettingsStorageException::writeStatementFailed('updateValueGuarded', 'lockRead:execute');
-                }
-
-                /** @var mixed $row */
-                $row = $stmt->fetch(PDO::FETCH_ASSOC);
-                $this->assertWriteStatementSucceeded($stmt, 'updateValueGuarded', 'lockRead:fetch');
-
-                if ($row === false) {
-                    return null;
-                }
-
-                if (! is_array($row)) {
-                    throw SettingsStorageException::writeStatementFailed('updateValueGuarded', 'lockRead:fetch');
-                }
-
-                /** @var mixed $extra */
-                $extra = $stmt->fetch(PDO::FETCH_ASSOC);
-                $this->assertWriteStatementSucceeded($stmt, 'updateValueGuarded', 'lockRead:eof');
-
-                if ($extra !== false) {
-                    throw SettingsStorageException::writeGuardContradiction(
-                        'updateValueGuarded',
-                        'locking read returned more than one row for unique setting_key',
-                    );
-                }
-
-                /** @var array<int|string, mixed> $row */
-                return $this->hydrator->hydrateDetail($row);
-            },
-        );
-    }
-
-    private function executeGuardedUpdate(SettingDTO $locked, string $newValue): void
-    {
-        $sql = sprintf(
-            'UPDATE %s SET `setting_value` = :setting_value'
-            . ' WHERE `id` = :id'
-            . ' AND `setting_key` = :setting_key'
-            . ' AND `is_admin_editable` = :is_admin_editable'
-            . ' AND CAST(`value_type` AS BINARY) = CAST(:value_type AS BINARY)',
-            $this->tableReference(),
-        );
-
-        $stmt = $this->pdo->prepare($sql);
-        if ($stmt === false) {
-            throw SettingsStorageException::writeStatementFailed('updateValueGuarded', 'update:prepare');
-        }
-
-        $affected = $this->withinCursor(
-            $stmt,
-            'updateValueGuarded',
-            'update:closeCursor',
-            function () use ($stmt, $locked, $newValue): int {
-                $bound = $stmt->bindValue(':setting_value', $newValue, PDO::PARAM_STR)
-                    && $stmt->bindValue(':id', $locked->id, PDO::PARAM_INT)
-                    && $stmt->bindValue(':setting_key', $locked->settingKey, PDO::PARAM_STR)
-                    && $stmt->bindValue(':is_admin_editable', $locked->isAdminEditable ? 1 : 0, PDO::PARAM_INT)
-                    && $stmt->bindValue(':value_type', $locked->valueType, PDO::PARAM_STR);
-
-                if (! $bound) {
-                    throw SettingsStorageException::writeStatementFailed('updateValueGuarded', 'update:bind');
-                }
-
-                if (! $stmt->execute()) {
-                    throw SettingsStorageException::writeStatementFailed('updateValueGuarded', 'update:execute');
-                }
-
-                $this->assertWriteStatementSucceeded($stmt, 'updateValueGuarded', 'update:execute');
-
-                return $stmt->rowCount();
-            },
-        );
-
-        if ($affected === 1) {
-            return;
-        }
-
-        if ($affected === 0) {
-            $this->verifyNoOpReadback($locked, $newValue);
-
-            return;
-        }
-
-        throw SettingsStorageException::writeGuardContradiction(
-            'updateValueGuarded',
-            'guarded UPDATE returned an unexpected row count (' . $affected . ')',
-        );
-    }
-
-    private function verifyNoOpReadback(SettingDTO $locked, string $expectedValue): void
-    {
-        $sql = sprintf(
-            'SELECT `id`, `setting_key`, `setting_value`, `value_type`, `is_admin_editable`, `admin_note`, `created_at`, `updated_at`'
-            . ' FROM %s WHERE `id` = :id',
-            $this->tableReference(),
-        );
-
-        $stmt = $this->pdo->prepare($sql);
-        if ($stmt === false) {
-            throw SettingsStorageException::writeStatementFailed('updateValueGuarded', 'readback:prepare');
-        }
-
-        $current = $this->withinCursor(
-            $stmt,
-            'updateValueGuarded',
-            'readback:closeCursor',
-            function () use ($stmt, $locked): SettingDTO {
-                if (! $stmt->bindValue(':id', $locked->id, PDO::PARAM_INT)) {
-                    throw SettingsStorageException::writeStatementFailed('updateValueGuarded', 'readback:bind');
-                }
-
-                if (! $stmt->execute()) {
-                    throw SettingsStorageException::writeStatementFailed('updateValueGuarded', 'readback:execute');
-                }
-
-                /** @var mixed $row */
-                $row = $stmt->fetch(PDO::FETCH_ASSOC);
-                $this->assertWriteStatementSucceeded($stmt, 'updateValueGuarded', 'readback:fetch');
-
-                if ($row === false) {
-                    throw SettingsStorageException::writeGuardContradiction(
-                        'updateValueGuarded',
-                        'locked row disappeared before guarded UPDATE could settle',
-                    );
-                }
-
-                if (! is_array($row)) {
-                    throw SettingsStorageException::writeStatementFailed('updateValueGuarded', 'readback:fetch');
-                }
-
-                /** @var mixed $extra */
-                $extra = $stmt->fetch(PDO::FETCH_ASSOC);
-                $this->assertWriteStatementSucceeded($stmt, 'updateValueGuarded', 'readback:eof');
-
-                if ($extra !== false) {
-                    throw SettingsStorageException::writeGuardContradiction(
-                        'updateValueGuarded',
-                        'no-op readback returned more than one row for primary key',
-                    );
-                }
-
-                /** @var array<int|string, mixed> $row */
-                return $this->hydrator->hydrateDetail($row);
-            },
-        );
-
-        if (
-            $current->id !== $locked->id
-            || $current->settingKey !== $locked->settingKey
-            || $current->isAdminEditable !== $locked->isAdminEditable
-            || $current->valueType !== $locked->valueType
-            || $current->settingValue !== $expectedValue
-        ) {
-            throw SettingsStorageException::writeGuardContradiction(
-                'updateValueGuarded',
-                'zero-row UPDATE did not match the locked setting state or requested value',
-            );
-        }
     }
 
     private function assertWriteStatementSucceeded(PDOStatement $stmt, string $operation, string $stage): void

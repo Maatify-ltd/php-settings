@@ -62,6 +62,12 @@ final class SettingManagementService
      * Checks run in order: the setting exists, it is editable, the value satisfies the declared type.
      * Nothing is written when a check fails. The stored declared type is never changed.
      *
+     * A normal `void` return confirms the write settled: it does not by itself mean the change is
+     * durable when running inside a caller-owned outer transaction (pending until outer commit), nor
+     * that a row changed when the new value is identical to the stored value (no-op). When
+     * `$commandRepo` is {@see \Maatify\Settings\Repository\Pdo\PdoSettingCommandRepository}, inspect
+     * `$commandRepo->lastSettlement()` after every return or throw before issuing further SQL.
+     *
      * When `$commandRepo` implements {@see GuardedSettingCommandRepositoryInterface}, validation
      * runs against the locked row inside one atomic write scope (and `$queryRepo` is not consulted
      * for the write decision). Otherwise, the legacy `$queryRepo->findByKey()` then

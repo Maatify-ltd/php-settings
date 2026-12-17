@@ -346,6 +346,55 @@ final class PdoSettingCommandRepositoryTest extends MariaDbTestCase
         self::assertSame('1', $this->storedValueOn($observer, 'maintenance'));
     }
 
+    public function testGuardedUpdateRejectsOverlengthValueWithOriginalPdoExceptionAndConfirmedSettlement(): void
+    {
+        try {
+            $this->repository->updateValueGuarded(
+                new UpdateSettingValueCommand('maintenance', str_repeat('x', 256)),
+                static function (): void {},
+            );
+            self::fail('Expected PDOException.');
+        } catch (PDOException) {
+            // Inspect settlement BEFORE issuing any subsequent SQL on $this->pdo.
+            $settlement = $this->repository->lastSettlement();
+            self::assertInstanceOf(TransactionAttemptSettlementDTO::class, $settlement);
+            self::assertSame(TransactionAttemptOwnershipEnum::Owned, $settlement->ownership);
+            self::assertSame(TransactionAttemptOperationOutcomeEnum::RolledBack, $settlement->operationOutcome);
+            self::assertSame(TransactionAttemptHostActionEnum::None, $settlement->hostAction);
+
+            self::assertSame('0', $this->storedValue('maintenance'));
+        }
+    }
+
+    public function testMissingTablePropagatesOriginalPdoExceptionNeverNotFoundOnDirectAndGuardedWrites(): void
+    {
+        $this->pdo->exec('DROP TABLE `maa_settings_settings`');
+
+        try {
+            $this->repository->updateValueGuarded(
+                new UpdateSettingValueCommand('maintenance', '1'),
+                static function (): void {
+                    self::fail('Validation must not run when locking read fails.');
+                },
+            );
+            self::fail('Expected PDOException.');
+        } catch (PDOException) {
+            $settlement = $this->repository->lastSettlement();
+            self::assertInstanceOf(TransactionAttemptSettlementDTO::class, $settlement);
+            self::assertSame(TransactionAttemptOperationOutcomeEnum::RolledBack, $settlement->operationOutcome);
+            self::assertSame(TransactionAttemptHostActionEnum::None, $settlement->hostAction);
+        }
+
+        try {
+            $this->repository->updateValue(new UpdateSettingValueCommand('maintenance', '1'));
+            self::fail('Expected PDOException.');
+        } catch (PDOException) {
+            $settlement = $this->repository->lastSettlement();
+            self::assertInstanceOf(MatchedMutationSettlementDTO::class, $settlement);
+            self::assertSame(MatchedMutationDispositionEnum::IdleConfirmed, $settlement->disposition);
+        }
+    }
+
     private function storedValue(string $key): string
     {
         return $this->storedValueOn($this->pdo, $key);

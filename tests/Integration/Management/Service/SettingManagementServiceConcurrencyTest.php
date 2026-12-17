@@ -7,6 +7,7 @@ namespace Maatify\Settings\Tests\Integration\Management\Service;
 use Maatify\PhpPersistence\Transaction\DTO\TransactionAttemptSettlementDTO;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptOperationOutcomeEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptOwnershipEnum;
 use Maatify\Settings\Exception\SettingsInvalidArgumentException;
 use Maatify\Settings\Exception\SettingsNotFoundException;
 use Maatify\Settings\Management\Command\UpdateSettingValueCommand;
@@ -219,6 +220,80 @@ final class SettingManagementServiceConcurrencyTest extends MariaDbTestCase
         } catch (SettingsInvalidArgumentException) {
             self::assertSame('ok:v2', $this->storedValue('custom_setting'));
         }
+    }
+
+    public function testGuardedNoOpInsideRepeatableReadOuterTransactionWithOlderSnapshotSucceeds(): void
+    {
+        $this->seed('rr_anchor_key', 'anchor', 'string', true);
+        $this->seed('rr_noop_key', '0', 'bool', true);
+
+        $sessionA = IntegrationDatabase::connect([
+            IntegrationDatabase::mysqlAttr('ATTR_FOUND_ROWS') => false,
+        ]);
+        $sessionB = IntegrationDatabase::connect();
+        $observer = IntegrationDatabase::connect();
+
+        // Ensure Session A runs under classic InnoDB REPEATABLE READ (disabling MariaDB 11.6+
+        // innodb_snapshot_isolation so FOR UPDATE reads the latest committed row while plain SELECT
+        // reads the older transaction snapshot, matching standard MySQL/InnoDB RR behavior).
+        $isolationStmt = $sessionA->query('SELECT @@SESSION.tx_isolation');
+        self::assertNotFalse($isolationStmt);
+        self::assertSame('REPEATABLE-READ', $isolationStmt->fetchColumn());
+        $isolationStmt->closeCursor();
+        $sessionA->exec('SET SESSION innodb_snapshot_isolation = OFF');
+
+        // Session A begins an outer caller-owned transaction and establishes an older RR snapshot
+        // before Session B commits its update to 'rr_noop_key'.
+        $sessionA->beginTransaction();
+        try {
+            $snapshotStmt = $sessionA->prepare('SELECT `setting_value` FROM `maa_settings_settings` WHERE `setting_key` = :key');
+            $snapshotStmt->execute(['key' => 'rr_anchor_key']);
+            self::assertSame('anchor', $snapshotStmt->fetchColumn());
+            $snapshotStmt->closeCursor();
+
+            // Session B updates 'rr_noop_key' to '1' with a pinned updated_at and commits.
+            $sessionB->exec(
+                "UPDATE `maa_settings_settings` SET `setting_value` = '1', `updated_at` = '2000-01-01 00:00:00'"
+                . " WHERE `setting_key` = 'rr_noop_key'",
+            );
+
+            // Confirm Session A's non-locking MVCC snapshot still sees the older value '0'.
+            $staleReadStmt = $sessionA->prepare('SELECT `setting_value` FROM `maa_settings_settings` WHERE `setting_key` = :key');
+            $staleReadStmt->execute(['key' => 'rr_noop_key']);
+            self::assertSame('0', $staleReadStmt->fetchColumn());
+            $staleReadStmt->closeCursor();
+
+            // Session A now requests a guarded management update to '1' (a no-op against the current locked row,
+            // while Session A's non-locking MVCC snapshot still sees '0').
+            $commandRepo = new PdoSettingCommandRepository($sessionA);
+            $queryRepo = new PdoSettingQueryRepository($sessionA);
+            $service = new SettingManagementService($commandRepo, $queryRepo);
+
+            $service->updateValue(new UpdateSettingValueCommand('rr_noop_key', '1'));
+
+            $settlement = $commandRepo->lastSettlement();
+            self::assertInstanceOf(TransactionAttemptSettlementDTO::class, $settlement);
+            self::assertSame(TransactionAttemptOwnershipEnum::HostSavepoint, $settlement->ownership);
+            self::assertSame(TransactionAttemptOperationOutcomeEnum::PendingHost, $settlement->operationOutcome);
+            self::assertSame(TransactionAttemptHostActionEnum::None, $settlement->hostAction);
+            self::assertTrue($sessionA->inTransaction());
+
+            $sessionA->commit();
+        } finally {
+            if ($sessionA->inTransaction()) {
+                $sessionA->rollBack();
+            }
+        }
+
+        // Verify current persisted state from a fresh observer (never from Session A's old snapshot).
+        $obsStmt = $observer->prepare('SELECT `setting_value`, `updated_at` FROM `maa_settings_settings` WHERE `setting_key` = :key');
+        $obsStmt->execute(['key' => 'rr_noop_key']);
+        $persisted = $obsStmt->fetch(PDO::FETCH_ASSOC);
+        $obsStmt->closeCursor();
+
+        self::assertIsArray($persisted);
+        self::assertSame('1', $persisted['setting_value']);
+        self::assertSame('2000-01-01 00:00:00', $persisted['updated_at']);
     }
 
     /** @phpstan-impure */

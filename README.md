@@ -49,6 +49,8 @@ mysql your_database < schema/settings.sql
 Construct the services with your own eligible `PDO` connection (`PDO::ERRMODE_EXCEPTION`, `Pdo\Mysql::ATTR_MULTI_STATEMENTS => false`, and a strict SQL session):
 
 ```php
+use Maatify\PhpPersistence\Transaction\DTO\TransactionAttemptSettlementDTO;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
 use Maatify\Settings\Consumer\Service\SettingValueService;
 use Maatify\Settings\Management\Command\UpdateSettingValueCommand;
 use Maatify\Settings\Management\Service\SettingManagementService;
@@ -65,7 +67,11 @@ $maintenance = $values->getBool('maintenance');        // true only when the sto
 $pageSize = $values->getOrDefaultInt('page_size', 20); // falls back only when the key is missing
 
 $admin->updateValue(new UpdateSettingValueCommand('page_size', '50')); // locked, validated, and stored atomically
-$settlement = $commands->lastSettlement(); // inspect before issuing further SQL
+$settlement = $commands->lastSettlement();
+if (! $settlement instanceof TransactionAttemptSettlementDTO || $settlement->hostAction !== TransactionAttemptHostActionEnum::None) {
+    // Do not issue further SQL on $pdo; follow $settlement->hostAction (ResolveHostScope or StopAndReconcileConnection).
+    throw new RuntimeException('Unconfirmed write settlement.');
+}
 ```
 
 See the [Usage Guide](docs/guides/USAGE_GUIDE.md) for the walkthroughs and the [examples](examples/) for runnable code.
