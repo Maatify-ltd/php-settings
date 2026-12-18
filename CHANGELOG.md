@@ -4,9 +4,9 @@ All notable changes to this package are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [1.0.0-rc.1]
+## [1.0.0-rc.1] - 2026-12-18
 
-First release candidate of the intended `1.0.0` (Publication State at qualification: `unpublished`).
+First release candidate of the intended `1.0.0`.
 
 ### Added
 
@@ -20,3 +20,5 @@ First release candidate of the intended `1.0.0` (Publication State at qualificat
 - Test support for consumers: `InMemorySettingValueService` and `InMemorySettingQueryRepository` in `Maatify\Settings\Testing`.
 - Documentation: README, Package Reference (including Operational Read classification, transaction/snapshot boundaries, and read failure table), Usage Guide, five runnable examples, `llms.txt`, security policy, contributing guide and code of conduct.
 - Verification: Unit and real-database Integration suites, a Consumer Verification Harness, example smoke execution, PHPStan level max, non-risky PHP-CS-Fixer (`@PER-CS3x0`) formatting verification, a vendor-independent PHP runtime security guard, repository-owned Release Artifact Verification (RAV) and Published Artifact Verification (PAV) scripts, and a standalone CI workflow (PHP 8.4 latest/lowest, 8.5 latest, 8.6 latest).
+
+[1.0.0-rc.1]: https://github.com/Maatify-ltd/php-settings/releases/tag/v1.0.0-rc.1

@@ -5,8 +5,8 @@
 
 ## Supported versions
 
-- **Release artifact lifecycle identity:** `maatify/php-settings` `1.0.0-rc.1` (Release Candidate of the intended `1.0.0`).
-- **Published support lines (Publication State at qualification: `unpublished`):** there is currently no supported Stable release line, and no release candidate is published yet. A Release Candidate does not establish a supported Stable release line.
+- **Published pre-release:** `maatify/php-settings` `1.0.0-rc.1` is published on [Packagist](https://packagist.org/packages/maatify/php-settings) as a Release Candidate (pre-release of the intended `1.0.0`).
+- **Supported Stable lines:** there is currently no published Stable release and no supported Stable release line. A Release Candidate does not establish a supported Stable release line.
 
 ## Reporting a vulnerability
 
