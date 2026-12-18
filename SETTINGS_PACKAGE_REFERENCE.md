@@ -4,7 +4,7 @@ The canonical reference for the stable public, runtime and behavioral contract o
 
 ## Publication status
 
-The package is in development and is not published. The version this reference describes is the release candidate `1.0.0-rc.1`, which is being prepared; no version is externally resolvable yet and nothing here claims otherwise. After a release is published this section reports the verified status of the exact version it names.
+This artifact describes the release candidate `1.0.0-rc.1` (intended for `1.0.0`). Publication State at qualification: `1.0.0-rc.1` is `unpublished` — no SemVer release (`1.0.0-rc.1` or Stable) is externally resolvable or installable yet, and no Stable support line is established. At qualification, Packagist exposes only the `dev-main` development branch reference, which is development availability rather than a published SemVer release. After a SemVer release is published, the live default-branch reference reports the verified status of the exact version it names.
 
 ## Source topology
 

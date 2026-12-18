@@ -37,7 +37,8 @@ Framework-agnostic PHP library for typed application runtime settings on MySQL/M
 ## Installation
 
 - **Release artifact identity:** `maatify/php-settings` `1.0.0-rc.1` (Release Candidate of the intended `1.0.0`).
-- **Publication State at qualification:** `unpublished` — not published to Packagist yet, not externally resolvable or installable from Packagist, and no Stable support line is established.
+- **Publication State at qualification:** `1.0.0-rc.1` is `unpublished` — no SemVer release (`1.0.0-rc.1` or any Stable release) is externally resolvable or installable from Packagist yet, and no Stable support line is established.
+- **Development availability at qualification:** Packagist exposes only the `dev-main` development branch reference of `maatify/php-settings`; development branch availability is not a SemVer publication and does not establish Release Candidate or Stable support.
 
 Once `1.0.0-rc.1` is externally published through the approved Composer distribution channel (Packagist with GitHub `dist`), install that exact target with:
 
@@ -45,7 +46,7 @@ Once `1.0.0-rc.1` is externally published through the approved Composer distribu
 composer require maatify/php-settings:1.0.0-rc.1
 ```
 
-This command resolves through Packagist **only after `1.0.0-rc.1` is externally published**. Until then, it will not resolve from Packagist and the package is available for consumption from source in this standalone repository.
+This command resolves through Packagist **only after `1.0.0-rc.1` is externally published**. Until then, `1.0.0-rc.1` will not resolve from Packagist.
 
 Install the schema once into your database. The package ships no seed rows: your application inserts the keys it needs.
 
