@@ -17,8 +17,17 @@ interface SettingCommandRepositoryInterface
     /**
      * Stores a new value for an existing setting.
      *
-     * @return bool true when a setting with the command's key exists (even if the value was already
-     *              identical and nothing changed), false when no such setting exists
+     * Returns `true` only for a confirmed matched write success (including an identical-value
+     * no-op where the row matched and no column changed), and `false` only for a confirmed missing
+     * key. Any storage, connection, or driver failure must throw and preserve its throwable rather
+     * than returning `false`.
+     *
+     * Transaction ownership, isolation, and durability semantics belong to the implementation
+     * rather than being implied solely by row existence or `rowCount()`. For the official PDO
+     * implementation, see {@see \Maatify\Settings\Repository\Pdo\PdoSettingCommandRepository} and
+     * its `lastSettlement()` receipt contract.
+     *
+     * @return bool true on confirmed matched write success (including no-op), false only on confirmed absence
      */
     public function updateValue(UpdateSettingValueCommand $command): bool;
 }

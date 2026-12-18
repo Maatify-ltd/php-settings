@@ -7,6 +7,7 @@ namespace Maatify\Settings\Tests\Unit\Management\Service;
 use Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException;
 use Maatify\Settings\DTO\SettingDTO;
 use Maatify\Settings\DTO\SettingListItemDTO;
+use Maatify\Settings\Exception\SettingsExceptionInterface;
 use Maatify\Settings\Exception\SettingsInvalidArgumentException;
 use Maatify\Settings\Exception\SettingsNotFoundException;
 use Maatify\Settings\Exception\SettingsStorageException;
@@ -462,6 +463,48 @@ final class SettingManagementServiceTest extends TestCase
             self::fail('Expected custom provider throwable.');
         } catch (RuntimeException $caught) {
             self::assertSame($customThrowable, $caught);
+            self::assertNotInstanceOf(SettingsExceptionInterface::class, $caught);
+            self::assertFalse($commandRepo->wrote);
+        }
+    }
+
+    public function testGuardedRepositoryCustomProviderSettingsInvalidArgumentExceptionPreservesIdentityAndMarker(): void
+    {
+        $lockedDto = new SettingDTO(1, 'custom', 'a', 'custom', true, null, '2026-05-11 10:00:00', '2026-05-11 10:00:00');
+        $queryRepo = $this->createMock(SettingQueryRepositoryInterface::class);
+        $queryRepo->expects(self::never())->method('findByKey');
+
+        $expected = SettingsInvalidArgumentException::invalidValueForType('bad', 'custom');
+        $provider = $this->createMock(SettingValueTypeProviderInterface::class);
+        $provider->expects(self::once())->method('validate')->with('bad', 'custom')->willThrowException($expected);
+
+        $commandRepo = new class ($lockedDto) implements GuardedSettingCommandRepositoryInterface {
+            public bool $wrote = false;
+
+            public function __construct(private readonly SettingDTO $locked) {}
+
+            public function updateValue(UpdateSettingValueCommand $command): bool
+            {
+                return true;
+            }
+
+            public function updateValueGuarded(UpdateSettingValueCommand $command, callable $validate): bool
+            {
+                $validate($this->locked);
+                $this->wrote = true;
+
+                return true;
+            }
+        };
+
+        $service = new SettingManagementService($commandRepo, $queryRepo, $provider);
+
+        try {
+            $service->updateValue(new UpdateSettingValueCommand('custom', 'bad'));
+            self::fail('Expected SettingsInvalidArgumentException.');
+        } catch (SettingsInvalidArgumentException $caught) {
+            self::assertSame($expected, $caught);
+            self::assertInstanceOf(SettingsExceptionInterface::class, $caught);
             self::assertFalse($commandRepo->wrote);
         }
     }

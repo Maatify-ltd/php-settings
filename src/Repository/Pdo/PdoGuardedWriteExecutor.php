@@ -22,6 +22,17 @@ final readonly class PdoGuardedWriteExecutor
         private PdoSettingRowHydrator $hydrator = new PdoSettingRowHydrator(),
     ) {}
 
+    /**
+     * Verifies that the active PDO session has strict SQL mode (`STRICT_TRANS_TABLES` or
+     * `STRICT_ALL_TABLES`) enabled without mutating session variables.
+     *
+     * Runs inside a {@see \Maatify\PhpPersistence\Transaction\Repository\PdoTransactionAttempt}
+     * callback and performs no independent transaction or savepoint settlement. Checks exact
+     * SQLSTATE `'00000'`, single-row EOF, and cursor release.
+     *
+     * @throws SettingsStorageException when the probe fails, returns an unexpected shape, or strict SQL mode is not active
+     * @throws \PDOException            when the database driver throws
+     */
     public function assertStrictSqlMode(PDO $pdo, string $operation): void
     {
         $stmt = $pdo->query('SELECT @@SESSION.sql_mode');
@@ -67,6 +78,21 @@ final readonly class PdoGuardedWriteExecutor
         }
     }
 
+    /**
+     * Acquires a row lock on the target setting using a locking current read (`SELECT ... FOR UPDATE`)
+     * matched by `setting_key` under the column collation, inside an active shared transactional
+     * callback.
+     *
+     * `$tableReference` must be a trusted generated SQL identifier produced by
+     * {@see PdoSettingCommandRepository}; it is never raw user input. Performs no independent
+     * settlement. Verifies exact SQLSTATE `'00000'`, single-row EOF, and cursor release, and
+     * hydrates the locked row fail-closed via {@see PdoSettingRowHydrator::hydrateDetail()}.
+     *
+     * @return SettingDTO|null the locked setting, or `null` only on confirmed absence
+     *
+     * @throws SettingsStorageException when a statement/cursor check fails, more than one row matches, or the stored row is malformed
+     * @throws \PDOException            when the database driver throws
+     */
     public function lockSettingByKey(PDO $pdo, string $tableReference, string $settingKey): ?SettingDTO
     {
         $sql = sprintf(
@@ -118,6 +144,20 @@ final readonly class PdoGuardedWriteExecutor
         );
     }
 
+    /**
+     * Updates only `setting_value` on the previously locked row, guarded by `id`, `setting_key`,
+     * `is_admin_editable`, and exact case-sensitive `value_type` comparison, inside an active
+     * shared transactional callback.
+     *
+     * `$tableReference` must be a trusted generated SQL identifier produced by
+     * {@see PdoSettingCommandRepository}. Performs no independent settlement. Returns normally when
+     * one row is reported affected; when zero rows are reported affected, delegates to
+     * {@see self::verifyNoOpReadback()} to confirm an identical-value no-op rather than a lost or
+     * mutated row; any other row count fails closed as a write-guard contradiction.
+     *
+     * @throws SettingsStorageException when statement/cursor execution fails, the readback detects a contradiction, or rowCount is unexpected
+     * @throws \PDOException            when the database driver throws (for example value length overflow in strict mode)
+     */
     public function executeGuardedUpdate(PDO $pdo, string $tableReference, SettingDTO $locked, string $newValue): void
     {
         $sql = sprintf(
@@ -175,6 +215,20 @@ final readonly class PdoGuardedWriteExecutor
         );
     }
 
+    /**
+     * Confirms that a zero-row guarded `UPDATE` was a genuine identical-value no-op rather than a
+     * missing or concurrently altered row, inside an active shared transactional callback.
+     *
+     * `$tableReference` must be a trusted generated SQL identifier produced by
+     * {@see PdoSettingCommandRepository}. Performs no independent settlement. Uses a locking
+     * current read (`SELECT ... WHERE id = :id FOR UPDATE`) so caller-owned `REPEATABLE READ`
+     * transactions with an older MVCC snapshot inspect the current locked row rather than a stale
+     * snapshot. Hydrates fail-closed and requires exact agreement on `id`, `setting_key`,
+     * `is_admin_editable`, `value_type`, and `$expectedValue`.
+     *
+     * @throws SettingsStorageException when statement/cursor checks fail, the row is missing or duplicated, hydration fails, or any guarded predicate/value disagrees
+     * @throws \PDOException            when the database driver throws
+     */
     public function verifyNoOpReadback(PDO $pdo, string $tableReference, SettingDTO $locked, string $expectedValue): void
     {
         // Use a locking current read (FOR UPDATE) on the already-locked PK row so caller-owned
@@ -249,6 +303,12 @@ final readonly class PdoGuardedWriteExecutor
         }
     }
 
+    /**
+     * Requires exact SQLSTATE `'00000'` after statement execution/fetches so non-throwing driver
+     * failures raise {@see SettingsStorageException} instead of being misread as EOF or success.
+     *
+     * @throws SettingsStorageException when the statement did not complete with SQLSTATE `'00000'`
+     */
     private function assertWriteStatementSucceeded(PDOStatement $stmt, string $operation, string $stage): void
     {
         if ($stmt->errorCode() !== '00000') {

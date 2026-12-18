@@ -28,7 +28,7 @@ use Throwable;
  *
  * Prerequisites owned by the calling application:
  * - An eligible native `PDO` or `Pdo\Mysql` connection using the `mysql` driver,
- *   `PDO::ERRMODE_EXCEPTION`, the default statement class, non-persistent pooling, and
+ *   `PDO::ERRMODE_EXCEPTION`, the default statement class, a non-persistent connection, and
  *   multi-statements disabled at construction (`Pdo\Mysql::ATTR_MULTI_STATEMENTS => false`).
  * - A strict SQL session (`STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES`), normal `InnoDB`
  *   transaction semantics (`READ COMMITTED` or `REPEATABLE READ`, read-write, `foreign_key_checks=1`,
@@ -52,16 +52,21 @@ final class PdoSettingCommandRepository implements GuardedSettingCommandReposito
 
     private readonly PdoGuardedWriteExecutor $guardedExecutor;
     private readonly ?SafeMatchedIdentityMutationPlan $staticPlan;
+    /** Guards against reentrant writes on the same repository instance before resetting {@see self::$lastSettlement}. */
     private bool $inFlight = false;
+    /** Immutable settlement receipt of the most recent completed write, or `null` before any write, while in-flight, or on a pre-attempt failure. */
     private MatchedMutationSettlementDTO|TransactionAttemptSettlementDTO|null $lastSettlement = null;
 
     /**
      * @param PDO         $pdo    connection to the database that holds the settings table
-     * @param string|null $schema optional trusted schema name; when omitted, `updateValue()` resolves
-     *                            the active schema via `SELECT DATABASE()` per call and
-     *                            `updateValueGuarded()` targets the unqualified `maa_settings_settings` table
+     * @param string|null $schema optional trusted schema name; when supplied, it is validated at
+     *                            construction and used by both `updateValue()` and
+     *                            `updateValueGuarded()`. When omitted (`null`), `updateValue()`
+     *                            resolves the active schema via `SELECT DATABASE()` per call
+     *                            (never cached) and `updateValueGuarded()` targets the active
+     *                            connection's unqualified `maa_settings_settings` table.
      *
-     * @throws InvalidTransactionConfigurationException when a supplied `$schema` is not a valid SQL identifier
+     * @throws InvalidTransactionConfigurationException at construction (producing no write receipt) when a supplied `$schema` is not a valid SQL identifier
      */
     public function __construct(
         private readonly PDO $pdo,
@@ -205,6 +210,11 @@ final class PdoSettingCommandRepository implements GuardedSettingCommandReposito
         );
     }
 
+    /**
+     * Returns the trusted backtick-quoted table reference for {@see PdoGuardedWriteExecutor}:
+     * qualified with the constructor-validated `$schema` when provided, or the unqualified
+     * `maa_settings_settings` table when `$schema` was omitted.
+     */
     private function tableReference(): string
     {
         if ($this->schema !== null) {
@@ -227,6 +237,15 @@ final class PdoSettingCommandRepository implements GuardedSettingCommandReposito
         }
     }
 
+    /**
+     * Resolves the connection's active schema via `SELECT DATABASE()` on each unconfigured
+     * `updateValue()` call without caching across calls.
+     *
+     * Verifies exact SQLSTATE `'00000'`, single-row EOF, cursor release, non-empty string result,
+     * and {@see self::IDENTIFIER_PATTERN} syntax before returning.
+     *
+     * @throws SettingsStorageException when the probe statement/cursor fails, no active database is selected, or the name is not a supported SQL identifier
+     */
     private function resolveCurrentSchema(): string
     {
         $stmt = $this->pdo->query('SELECT DATABASE()');
@@ -270,6 +289,12 @@ final class PdoSettingCommandRepository implements GuardedSettingCommandReposito
         return $schema;
     }
 
+    /**
+     * Requires exact SQLSTATE `'00000'` after probe fetches so a non-throwing driver failure
+     * raises {@see SettingsStorageException} rather than looking like EOF or absence.
+     *
+     * @throws SettingsStorageException when the statement did not complete with SQLSTATE `'00000'`
+     */
     private function assertWriteStatementSucceeded(PDOStatement $stmt, string $operation, string $stage): void
     {
         if ($stmt->errorCode() !== '00000') {

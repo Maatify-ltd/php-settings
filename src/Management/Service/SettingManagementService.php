@@ -43,6 +43,8 @@ final class SettingManagementService
     /**
      * Returns the full detail of one setting.
      *
+     * Failures raised by the configured query repository propagate unchanged without wrapping.
+     *
      * @throws SettingsNotFoundException when no setting has that key
      */
     public function getByKey(string $settingKey): SettingDTO
@@ -62,16 +64,26 @@ final class SettingManagementService
      * Checks run in order: the setting exists, it is editable, the value satisfies the declared type.
      * Nothing is written when a check fails. The stored declared type is never changed.
      *
-     * A normal `void` return confirms the write settled: it does not by itself mean the change is
-     * durable when running inside a caller-owned outer transaction (pending until outer commit), nor
-     * that a row changed when the new value is identical to the stored value (no-op). When
-     * `$commandRepo` is {@see \Maatify\Settings\Repository\Pdo\PdoSettingCommandRepository}, inspect
+     * A normal `void` return means the configured command repository reported a matched write
+     * success (including an identical-value no-op). Transaction ownership, durability, and
+     * settlement guarantees belong to the configured repository rather than being enforced by this
+     * service: for the official {@see \Maatify\Settings\Repository\Pdo\PdoSettingCommandRepository},
+     * a write owns a bounded transaction on an idle autocommit connection or remains pending inside
+     * a caller-owned transaction until outer commit, and callers must inspect
      * `$commandRepo->lastSettlement()` after every return or throw before issuing further SQL.
+     * Custom {@see SettingCommandRepositoryInterface} implementations are responsible for honoring
+     * their declared repository contract.
      *
      * When `$commandRepo` implements {@see GuardedSettingCommandRepositoryInterface}, validation
      * runs against the locked row inside one atomic write scope (and `$queryRepo` is not consulted
      * for the write decision). Otherwise, the legacy `$queryRepo->findByKey()` then
      * `$commandRepo->updateValue()` sequence is preserved.
+     *
+     * Failures from the configured repositories and from `$typeProvider->validate()` propagate
+     * unchanged without wrapping; whether a custom provider throwable implements
+     * {@see \Maatify\Settings\Exception\SettingsExceptionInterface} depends on its actual class
+     * (for example {@see SettingsInvalidArgumentException} or another package exception implements
+     * it, whereas an independent throwable such as `\RuntimeException` does not).
      *
      * @throws SettingsNotFoundException         when the key does not exist (including when a custom non-guarded repository sees the row disappear between check and write)
      * @throws SettingsInvalidArgumentException  when the setting is not editable, or the value violates the rules of its declared type (or the type is unknown to the provider)
@@ -114,7 +126,8 @@ final class SettingManagementService
      * Returns one page of settings together with pagination counts.
      *
      * Delegates to the query repository; see {@see SettingQueryRepositoryInterface::list()} for the
-     * meaning of the arguments, the supported filters and the shape of the result.
+     * meaning of the arguments, the supported filters and the shape of the result. Failures raised
+     * by the configured query repository propagate unchanged without wrapping.
      *
      * @param  array<string, string|int>  $columnFilters
      * @return array{data: list<\Maatify\Settings\DTO\SettingListItemDTO>, pagination: array{page: int, per_page: int, total: int, filtered: int}}
@@ -125,9 +138,14 @@ final class SettingManagementService
     }
 
     /**
-     * Returns every setting as a `setting_key => setting_value` map, in storage order.
+     * Returns every setting as a `setting_key => setting_value` map.
      *
-     * @return array<string, string>
+     * Delegates to {@see SettingQueryRepositoryInterface::listAsKeyValue()}: canonical integer
+     * string keys (such as `'1'`) become `int` array keys under PHP array semantics while `'01'`
+     * remains a `string` key, order is unspecified unless guaranteed by the repository, and
+     * repository failures propagate unchanged without wrapping.
+     *
+     * @return array<int|string, string>
      */
     public function listAsKeyValue(): array
     {

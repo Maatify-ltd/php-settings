@@ -34,7 +34,12 @@ interface SettingQueryRepositoryInterface
     /**
      * Returns every setting as a `setting_key => setting_value` map.
      *
-     * @return array<string, string>
+     * Because the map is a native PHP array, canonical integer string keys (such as `'1'`) become
+     * `int` array keys under PHP array semantics, while non-canonical numeric strings (such as
+     * `'01'`) remain `string` keys. Entry order is not guaranteed unless an implementation states
+     * otherwise (the PDO implementation executes without an `ORDER BY` clause).
+     *
+     * @return array<int|string, string>
      */
     public function listAsKeyValue(): array;
 }
