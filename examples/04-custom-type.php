@@ -10,6 +10,9 @@ declare(strict_types=1);
 
 require __DIR__ . '/../vendor/autoload.php';
 
+use Maatify\PhpPersistence\Transaction\DTO\TransactionAttemptSettlementDTO;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptOperationOutcomeEnum;
 use Maatify\Settings\Exception\SettingsInvalidArgumentException;
 use Maatify\Settings\Management\Command\UpdateSettingValueCommand;
 use Maatify\Settings\Management\Service\DefaultSettingValueTypeProvider;
@@ -57,11 +60,17 @@ final class EmailAwareTypeProvider implements SettingValueTypeProviderInterface
     }
 }
 
+/** @var int $multiStatementsAttr */
+$multiStatementsAttr = constant('Pdo\\Mysql::ATTR_MULTI_STATEMENTS');
+
 $pdo = new PDO(
     (string) getenv('SETTINGS_EXAMPLE_DSN'),
     (string) getenv('SETTINGS_EXAMPLE_USER'),
     (string) getenv('SETTINGS_EXAMPLE_PASSWORD'),
-    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+    [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        $multiStatementsAttr => false,
+    ],
 );
 
 $existing = $pdo->query('SELECT COUNT(*) FROM `maa_settings_settings`');
@@ -77,20 +86,40 @@ $pdo->exec(
         ('page_size', '20', 'int', 1, 'Rows per page')",
 );
 
+// Keep a reference to $commands to gate every subsequent SQL call on lastSettlement().
 $queries = new PdoSettingQueryRepository($pdo);
-$admin = new SettingManagementService(new PdoSettingCommandRepository($pdo), $queries, new EmailAwareTypeProvider());
+$commands = new PdoSettingCommandRepository($pdo);
+$admin = new SettingManagementService($commands, $queries, new EmailAwareTypeProvider());
 
-// Input -> Public Call -> Result
+$requireConfirmedSettlement = static function (
+    PdoSettingCommandRepository $commands,
+    TransactionAttemptOperationOutcomeEnum $expectedOutcome,
+    string $context,
+): void {
+    $settlement = $commands->lastSettlement();
+    if (
+        ! $settlement instanceof TransactionAttemptSettlementDTO
+        || $settlement->operationOutcome !== $expectedOutcome
+        || $settlement->hostAction !== TransactionAttemptHostActionEnum::None
+    ) {
+        fwrite(STDERR, 'Example 04 stopped before further SQL: unconfirmed settlement for ' . $context . PHP_EOL);
+        exit(1);
+    }
+};
+
+// Input -> Public Call -> Settlement Gate -> Result
 $admin->updateValue(new UpdateSettingValueCommand('admin_email', 'alerts@example.com'));
+$requireConfirmedSettlement($commands, TransactionAttemptOperationOutcomeEnum::Committed, 'admin_email update');
 echo 'admin_email is now ' . $admin->getByKey('admin_email')->settingValue . PHP_EOL;
 
-// Boundary: the custom rule and the built-in rules both apply.
+// Boundary: the custom rule and the built-in rules both apply; gate on settlement before further SQL.
 foreach ([['admin_email', 'not-an-email'], ['page_size', 'abc']] as [$key, $value]) {
     try {
         $admin->updateValue(new UpdateSettingValueCommand($key, $value));
         fwrite(STDERR, 'Expected a refusal for ' . $key . PHP_EOL);
         exit(1);
     } catch (SettingsInvalidArgumentException $exception) {
+        $requireConfirmedSettlement($commands, TransactionAttemptOperationOutcomeEnum::RolledBack, $key);
         echo 'refused: ' . $exception->getMessage() . PHP_EOL;
     }
 }

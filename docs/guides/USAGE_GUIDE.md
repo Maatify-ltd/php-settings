@@ -9,7 +9,7 @@ Use it when your application needs a small set of runtime values that operators 
 ## Requirements
 
 - PHP `^8.4` (`composer.json` technical compatibility constraint; verified in CI on PHP 8.4, 8.5, and 8.6) with `ext-pdo` and `ext-pdo_mysql`
-- A MySQL-protocol database through PDO (verified on MariaDB 11.8) and a connection that uses `PDO::ERRMODE_EXCEPTION`
+- A MySQL-protocol database through PDO (verified on MariaDB 11.8) with an eligible non-persistent connection using `PDO::ERRMODE_EXCEPTION`, `Pdo\Mysql::ATTR_MULTI_STATEMENTS => false` at construction, and strict SQL mode (`STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES`) for PDO writes
 - `maatify/exceptions` `^1.0`
 - [`maatify/php-persistence`](https://github.com/Maatify-ltd/php-persistence) `^1.1`
 - The schema installed once: `mysql your_database < schema/settings.sql`
@@ -54,8 +54,8 @@ See [example 01](../../examples/01-read-values.php).
 
 - **Input:** an `UpdateSettingValueCommand` with a non-blank key and the new value as a string.
 - **Public call:** `SettingManagementService::updateValue($command)`.
-- **Result:** `void`; the stored value changed, and a later read returns it.
-- **Boundary:** the checks run in order and nothing is written when one fails: the key must exist (`SettingsNotFoundException`), the setting must be editable (`SettingsInvalidArgumentException`), and the value must satisfy the declared type (`SettingsInvalidArgumentException`). The declared type itself is never changed. Authorization and auditing are the caller's responsibility.
+- **Result:** `void`; the write settled. A `void` return does not by itself mean durable when running inside a caller-owned outer transaction (the change remains pending until the caller commits) nor that a row changed when the new value equals the stored value (no-op).
+- **Boundary:** the checks run in order and nothing is written when one fails: the key must exist (`SettingsNotFoundException`), the setting must be editable (`SettingsInvalidArgumentException`), and the value must satisfy the declared type (`SettingsInvalidArgumentException`). The declared type itself is never changed. With the official `PdoSettingCommandRepository`, locking read, validation, and guarded `UPDATE` execute atomically inside one owned transaction (on an idle autocommit connection) or an operation savepoint (inside an active caller-owned transaction, pending until outer commit); identical values succeed as a no-op without changing `updated_at`. Keep a reference to `$commandRepo` and gate every subsequent SQL call (including reads, outer commit/rollback, or cleanup) on `$commandRepo->lastSettlement()` after every return or caught exception — catching a domain exception alone is not clearance if cleanup was unconfirmed. Custom `SettingCommandRepositoryInterface` implementations without `GuardedSettingCommandRepositoryInterface` keep the legacy read-then-write delegation and own their own concurrency isolation. Authorization and auditing are the caller's responsibility.
 
 See [example 02](../../examples/02-update-values.php).
 

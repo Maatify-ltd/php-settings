@@ -7,7 +7,7 @@ Use only the documented public contract linked below. Visible in repository != s
 ## Documentation
 
 - [README](README.md): package overview, requirements, installation, Quick Usage, and Public Runtime API overview.
-- [Package Reference](SETTINGS_PACKAGE_REFERENCE.md): the canonical public runtime, Operational Read, and behavioral contract, including the complete Public Runtime API inventory and failure table.
+- [Package Reference](SETTINGS_PACKAGE_REFERENCE.md): the canonical public runtime, Operational Read, Write/Transaction/Settlement, and behavioral contract, including the complete Public Runtime API inventory and read/write failure tables.
 - [Usage Guide](docs/guides/USAGE_GUIDE.md): consumer integration workflows, capability map and boundaries.
 - [Examples](examples/): maintained examples that consume the documented Public API.
 - [Schema](schema/settings.sql): the table the package persists to.

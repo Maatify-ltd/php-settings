@@ -11,15 +11,19 @@ use RuntimeException;
 /** Opens the Integration connection, but only to a database proven disposable. */
 final class IntegrationDatabase
 {
-    public static function connect(): PDO
+    /** @param array<int, mixed> $extraOptions */
+    public static function connect(array $extraOptions = []): PDO
     {
         $dsn = self::requiredEnv('SETTINGS_INTEGRATION_DB_DSN');
         $user = self::requiredEnv('SETTINGS_INTEGRATION_DB_USER');
 
-        $pdo = new PDO($dsn, $user, self::requiredEnv('SETTINGS_INTEGRATION_DB_PASSWORD'), [
+        $options = [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        ]);
+            self::mysqlAttr('ATTR_MULTI_STATEMENTS') => false,
+        ] + $extraOptions;
+
+        $pdo = new PDO($dsn, $user, self::requiredEnv('SETTINGS_INTEGRATION_DB_PASSWORD'), $options);
 
         $databases = [];
         $statement = $pdo->query('SHOW DATABASES');
@@ -44,6 +48,16 @@ final class IntegrationDatabase
             throw new RuntimeException(
                 $name . ' is not set. Run the Integration suite through `composer test:integration`.',
             );
+        }
+
+        return $value;
+    }
+
+    public static function mysqlAttr(string $constantName): int
+    {
+        $value = constant('Pdo\\Mysql::' . $constantName);
+        if (! is_int($value)) {
+            throw new RuntimeException('Pdo\\Mysql::' . $constantName . ' is unavailable.');
         }
 
         return $value;
