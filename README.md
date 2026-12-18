@@ -8,7 +8,7 @@
   <img alt="Maatify.dev" src="https://www.maatify.dev/company-profile/maatify_logo_dark.svg">
 </picture>
 
-[![Status](https://img.shields.io/badge/Status-Development-blue)](README.md) [![PHP](https://img.shields.io/badge/PHP-%5E8.4-8892BF)](composer.json) [![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE) [![PHPStan Level Max](https://img.shields.io/badge/PHPStan-Level%20Max-brightgreen)](phpstan.neon)
+[![Status](https://img.shields.io/badge/Status-RC%20Artifact%20(Unpublished%20at%20Qualification)-blue)](CHANGELOG.md) [![Target](https://img.shields.io/badge/Target-1.0.0--rc.1-blue)](CHANGELOG.md) [![PHP](https://img.shields.io/badge/PHP-%5E8.4-8892BF)](composer.json) [![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE) [![PHPStan Level Max](https://img.shields.io/badge/PHPStan-Level%20Max-brightgreen)](phpstan.neon)
 
 [![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)
 
@@ -36,7 +36,16 @@ Framework-agnostic PHP library for typed application runtime settings on MySQL/M
 
 ## Installation
 
-`maatify/php-settings` is not published to a Composer registry yet; the first release is prepared as the release candidate `1.0.0-rc.1`. Until it is published there is no registry install command to run, and the package is available for consumption from source in this standalone repository.
+- **Release artifact identity:** `maatify/php-settings` `1.0.0-rc.1` (Release Candidate of the intended `1.0.0`).
+- **Publication State at qualification:** `unpublished` — not published to Packagist yet, not externally resolvable or installable from Packagist, and no Stable support line is established.
+
+Once `1.0.0-rc.1` is externally published through the approved Composer distribution channel (Packagist with GitHub `dist`), install that exact target with:
+
+```bash
+composer require maatify/php-settings:1.0.0-rc.1
+```
+
+This command resolves through Packagist **only after `1.0.0-rc.1` is externally published**. Until then, it will not resolve from Packagist and the package is available for consumption from source in this standalone repository.
 
 Install the schema once into your database. The package ships no seed rows: your application inserts the keys it needs.
 
@@ -123,7 +132,7 @@ Five runnable examples in [`examples/`](examples/) use the production autoload a
 
 ## Quality Status
 
-PHPStan level `max` (no baseline, no ignored errors) over `src`, `tests`, `scripts` and `examples`; PHP-CS-Fixer (`@PER-CS3x0`, non-risky) dry-run formatting check; unit tests; integration tests on a real MariaDB with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) on PHP 8.4 (latest and lowest dependencies), PHP 8.5 (latest) and PHP 8.6 (latest). The package is in development and unpublished.
+PHPStan level `max` (no baseline, no ignored errors) over `src`, `tests`, `scripts` and `examples`; PHP-CS-Fixer (`@PER-CS3x0`, non-risky) dry-run formatting check; unit tests; integration tests on a real MariaDB with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) on PHP 8.4 (latest and lowest dependencies), PHP 8.5 (latest) and PHP 8.6 (latest). Release target: `1.0.0-rc.1` (Release Candidate); Publication State at qualification: `unpublished`.
 
 ## Development
 
@@ -137,6 +146,8 @@ In a qualifying local run, execute the vendor-independent PHP runtime security g
 | `composer check:static` | Strict validate, PHP constraint boundary, syntax, whitespace, PHPStan max, code style |
 | `composer verify:php-constraint` | `require.php` (`^8.4`) accepts PHP 8.4.0 through PHP 8.99.0 and rejects 8.3.99 and 9.0.0 (simulated via Composer Semver; no insecure interpreter is run) |
 | `composer verify:php-floor` | Vendor-independent guard proving the actual installed PHP interpreter satisfies the pinned `std-php-runtime-security` 1.0.0 floors (8.4.28, 8.5.13) or reviewed PHP 8.6.1 branch evidence |
+| `composer verify:release-artifact` | Mechanical Release Artifact Verification (RAV) on an isolated, Git-blob-verified checkout of an exact candidate SHA (`-- --target=1.0.0-rc.1 --sha=<40-hex-sha> [--evidence-out=<path>]`): checks mechanical obligations and both `git archive` and `composer archive`, surfacing semantic obligations for Lead review |
+| `composer verify:published-artifact` | Post-publication Published Artifact Verification (PAV) in an isolated external Composer root (`-- --target=1.0.0-rc.1 --qualified-sha=<40-hex-sha> --rav-evidence=<path> --lead-acceptance-ref=<ref> --lead-acceptance-rav-sha256=<64-hex> [--evidence-out=<path>]`): run only after external publication to prove `installation-source: dist` and exact file correspondence |
 | `composer verify:composer-capability` | Composer 2.10 or newer, needed for the dependency-policy gate |
 | `composer lint:workflows` | Pinned, checksum-verified actionlint over every workflow file |
 | `composer analyse` | PHPStan level `max` over `src`, `tests`, `scripts` and `examples`, no baseline |
@@ -152,6 +163,8 @@ In a qualifying local run, execute the vendor-independent PHP runtime security g
 ### CI
 
 `.github/workflows/ci.yml` (standalone, pinned actions, pinned checksum-verified Composer 2.11.4, least privilege) runs the same entry points across 7 jobs: `Quality` (PHP 8.4 latest on effective actual PHP platform: security floor guard, strict validate, resolve, actual platform check, `composer audit --no-interaction --abandoned=fail`, `composer check:static` including formatting), `Workflow lint`, four `Tests` lanes on PHP 8.4 (latest and lowest dependencies), PHP 8.5 (latest) and PHP 8.6 (latest) (each running the PHP security guard first, then strict validate, resolution, actual platform check, audit, PHPStan max, Unit, Integration, Consumer Verification Harness and example smoke run), and the stable `Package CI gate` that branch protection should require.
+
+Release-artifact mechanical verification is also available via the manual [Release Artifact Verification workflow](.github/workflows/release-artifact-verification.yml) (`workflow_dispatch`) for an exact candidate SHA and target, checking out that exact SHA, verifying its Git blobs, running the same `scripts/verify-release-artifact.php` command as local verification, and uploading the complete JSON evidence as a workflow artifact (`rav-evidence-<target>-<sha>`). Mechanical RAV does not perform Lead semantic review or grant release qualification; PAV (`scripts/verify-published-artifact.php`) runs only after external publication, evaluates distribution integrity rather than Publication State, rejects `source` fallback, and does not replace the Consumer Verification Harness.
 
 ## License
 

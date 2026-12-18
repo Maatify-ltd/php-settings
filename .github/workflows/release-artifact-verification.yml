@@ -1,0 +1,104 @@
+# Manual CI-equivalent Release Artifact Verification (RAV) for maatify/php-settings
+# (CI_WORKFLOW_STANDARD 10.2.0 §2.5).
+#
+# Checks out the EXACT requested candidate SHA, verifies the checked-out commit,
+# cleanliness, and Git tree blobs before executing any guard or verifier, runs the
+# repository-owned RAV script from that exact candidate checkout, and uploads the
+# complete retained JSON evidence (including both archives and file SHA-256 maps)
+# as a workflow artifact.
+#
+# Mechanical RAV does not perform Lead semantic review of B components and does
+# not by itself qualify or authorize a release.
+name: Release Artifact Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Exact SemVer release target (for example 1.0.0-rc.1)
+        required: true
+        type: string
+      sha:
+        description: Exact 40-character lowercase candidate commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  COMPOSER_NO_INTERACTION: "1"
+  PHP_EXTENSIONS: pdo, pdo_mysql, mbstring, xml, dom, xmlwriter, tokenizer, phar, openssl, curl
+
+jobs:
+  rav-mechanical:
+    name: RAV mechanical (${{ inputs.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Guard exact candidate SHA checkout and Git blobs before running tooling
+        env:
+          RAV_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+          unset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_REPLACE_REF_BASE
+          export GIT_NO_REPLACE_OBJECTS=1
+          test "$(git rev-parse --show-toplevel)" = "$(pwd -P)"
+          test "$(git rev-parse --verify --quiet 'HEAD^{commit}')" = "${RAV_SHA:?}"
+          test -z "$(git status --porcelain --untracked-files=all --ignored=matching)"
+          git ls-tree -r -z "$RAV_SHA" |
+            while IFS= read -r -d '' entry; do
+              metadata=${entry%%$'\t'*}
+              mode=${metadata%% *}
+              blob=${metadata##* }
+              path=${entry#*$'\t'}
+              test -f "$path"
+              test ! -L "$path"
+              test "$(git hash-object --no-filters -- "$path")" = "$blob"
+              case "$mode" in
+                100644) test ! -x "$path" ;;
+                100755) test -x "$path" ;;
+                *) exit 1 ;;
+              esac
+            done
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: none
+          coverage: none
+
+      - name: Verify PHP runtime security floor before Composer setup
+        run: php scripts/verify-php-floor.php
+
+      - name: Install pinned Composer 2.11.4 and verify capability
+        run: |
+          scripts/install-composer.sh
+          scripts/verify-composer-capability.sh
+
+      - name: Run mechanical Release Artifact Verification for exact target and SHA
+        env:
+          RAV_TARGET: ${{ inputs.target }}
+          RAV_SHA: ${{ inputs.sha }}
+        run: |
+          php scripts/verify-release-artifact.php \
+            --target="$RAV_TARGET" \
+            --sha="$RAV_SHA" \
+            --evidence-out="$RUNNER_TEMP/rav-evidence.json"
+
+      - name: Retain full RAV mechanical evidence JSON as workflow artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rav-evidence-${{ inputs.target }}-${{ inputs.sha }}
+          path: ${{ runner.temp }}/rav-evidence.json
+          if-no-files-found: error
+          retention-days: 90
