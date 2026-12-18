@@ -134,7 +134,7 @@ In a qualifying local run, execute the vendor-independent PHP runtime security g
 | `composer validate --strict` | Composer contract |
 | `composer check:static` | Strict validate, PHP constraint boundary, syntax, whitespace, PHPStan max, code style |
 | `composer verify:php-constraint` | `require.php` (`^8.4`) accepts PHP 8.4.0 through PHP 8.99.0 and rejects 8.3.99 and 9.0.0 (simulated via Composer Semver; no insecure interpreter is run) |
-| `composer verify:php-floor` | Vendor-independent guard proving the actual installed PHP interpreter satisfies the pinned `std-php-runtime-security` 1.0.0 floors (8.4.28, 8.5.13) or reviewed PHP 8.6.0 branch evidence |
+| `composer verify:php-floor` | Vendor-independent guard proving the actual installed PHP interpreter satisfies the pinned `std-php-runtime-security` 1.0.0 floors (8.4.28, 8.5.13) or reviewed PHP 8.6.1 branch evidence |
 | `composer verify:composer-capability` | Composer 2.10 or newer, needed for the dependency-policy gate |
 | `composer lint:workflows` | Pinned, checksum-verified actionlint over every workflow file |
 | `composer analyse` | PHPStan level `max` over `src`, `tests`, `scripts` and `examples`, no baseline |
