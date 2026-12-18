@@ -302,20 +302,30 @@ final class ReleaseArtifactPolicy
 
         $stdout = '';
         $stderr = '';
-        $active = [
-            'stdout' => $stdoutPipe,
-            'stderr' => $stderrPipe,
-        ];
+        $stdoutOpen = true;
+        $stderrOpen = true;
 
-        while ($active !== []) {
-            $read = array_values($active);
+        while ($stdoutOpen || $stderrOpen) {
+            $read = [];
+            if ($stdoutOpen) {
+                $read[] = $stdoutPipe;
+            }
+            if ($stderrOpen) {
+                $read[] = $stderrPipe;
+            }
+
             $write = null;
             $except = null;
             $selected = @stream_select($read, $write, $except, 1);
 
             if ($selected === false) {
-                // Interrupted syscall or stream error; drain available bytes and re-check EOF.
-                $read = array_values($active);
+                $read = [];
+                if ($stdoutOpen) {
+                    $read[] = $stdoutPipe;
+                }
+                if ($stderrOpen) {
+                    $read[] = $stderrPipe;
+                }
             }
 
             foreach ($read as $stream) {
@@ -329,9 +339,9 @@ final class ReleaseArtifactPolicy
                 }
                 if (feof($stream)) {
                     if ($stream === $stdoutPipe) {
-                        unset($active['stdout']);
+                        $stdoutOpen = false;
                     } else {
-                        unset($active['stderr']);
+                        $stderrOpen = false;
                     }
                 }
             }
