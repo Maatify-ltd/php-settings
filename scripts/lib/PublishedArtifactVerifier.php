@@ -291,7 +291,7 @@ final class PublishedArtifactVerifier
     /**
      * Evaluates channel metadata (`composer show <pkg> <ver> --all --format=json`) fail-closed.
      *
-     * @param array<mixed, mixed> $metadata
+     * @param array<mixed> $metadata
      * @return array{ok: bool, errors: list<string>, details: array<string, mixed>}
      */
     public function evaluateChannelMetadata(array $metadata, string $target, string $qualifiedSha): array
@@ -342,7 +342,7 @@ final class PublishedArtifactVerifier
      * Evaluates `vendor/composer/installed.json` to prove exact version, actual
      * `installation-source === "dist"` (rejecting source fallback), and qualified SHA match.
      *
-     * @param array<mixed, mixed> $installedJson
+     * @param array<mixed> $installedJson
      * @return array{ok: bool, errors: list<string>, details: array<string, mixed>}
      */
     public function evaluateInstalledMetadata(array $installedJson, string $target, string $qualifiedSha): array

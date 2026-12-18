@@ -278,16 +278,24 @@ final class ReleaseArtifactPolicy
             2 => ['pipe', 'w'],
         ];
 
+        /** @var array<int, resource> $pipes */
+        $pipes = [];
         $process = proc_open($command, $descriptors, $pipes, $cwd, $env);
         if (!is_resource($process)) {
             throw new RuntimeException('Failed to start subprocess: ' . implode(' ', $command));
         }
 
-        fclose($pipes[0]);
-        $stdout = stream_get_contents($pipes[1]);
-        $stderr = stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
+        if (isset($pipes[0]) && is_resource($pipes[0])) {
+            fclose($pipes[0]);
+        }
+        $stdout = isset($pipes[1]) && is_resource($pipes[1]) ? stream_get_contents($pipes[1]) : '';
+        $stderr = isset($pipes[2]) && is_resource($pipes[2]) ? stream_get_contents($pipes[2]) : '';
+        if (isset($pipes[1]) && is_resource($pipes[1])) {
+            fclose($pipes[1]);
+        }
+        if (isset($pipes[2]) && is_resource($pipes[2])) {
+            fclose($pipes[2]);
+        }
 
         $exitCode = proc_close($process);
 
