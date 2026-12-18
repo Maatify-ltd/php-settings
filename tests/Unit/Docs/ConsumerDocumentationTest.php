@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Mechanical checks of the release-facing consumer documentation required by
- * `std-library-presentation` 6.0.0: the files exist, the README follows the template, the badges
+ * `std-library-presentation` 7.1.0: the files exist, the README follows the template, the badges
  * match the package's real publication state, every link resolves, `llms.txt` has the required
  * shape and the guide's capability map reaches an example for every capability.
  */
@@ -179,12 +179,18 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/Status-(Stable|Release%20Candidate|Pre-Release)/', $readme);
     }
 
-    public function testReadmeNeverClaimsPublication(): void
+    public function testReadmeReconcilesExactInstallTargetWithoutClaimingPublication(): void
     {
         $readme = self::read('README.md');
 
-        self::assertMatchesRegularExpression('/not (yet )?published/i', $readme);
-        self::assertStringNotContainsString('composer require maatify/php-settings', $readme, 'No install command may resolve a version that is not published.');
+        self::assertStringContainsString('Publication State at qualification:** `unpublished`', $readme);
+        self::assertStringContainsString('composer require maatify/php-settings:1.0.0-rc.1', $readme, 'RP-INSTALL: exact release target install command must be shown.');
+        self::assertStringContainsString('only after `1.0.0-rc.1` is externally published', $readme, 'RP-INSTALL: command must be explicitly gated on post-publication availability.');
+        self::assertDoesNotMatchRegularExpression(
+            '/composer\s+require\s+maatify\/php-settings(?!:1\.0\.0-rc\.1\b)/',
+            $readme,
+            'No unqualified or wrong-target install command may appear.',
+        );
     }
 
     public function testReadmeLicenseSectionStatesTheProprietaryAuthorizationModel(): void
@@ -225,10 +231,11 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertSame(2, substr_count(self::read($file), 'img.shields.io'), 'No third badge without a documented decision.');
     }
 
-    public function testSecurityPolicyDescribesTheDevelopmentStateWithoutClaimingASupportedLine(): void
+    public function testSecurityPolicySeparatesArtifactLifecycleFromPublishedSupportLines(): void
     {
         $security = self::read('SECURITY.md');
 
+        self::assertStringContainsString('1.0.0-rc.1', $security);
         self::assertStringContainsString('no supported Stable release line', $security);
         self::assertStringContainsString('mailto:support@maatify.dev', $security);
         self::assertStringNotContainsString('actively supported release line', $security);

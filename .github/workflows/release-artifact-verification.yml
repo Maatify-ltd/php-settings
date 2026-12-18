@@ -1,0 +1,63 @@
+# Manual CI-equivalent Release Artifact Verification (RAV) for maatify/php-settings
+# (CI_WORKFLOW_STANDARD 10.2.0 §2.5).
+#
+# Runs the exact repository-owned local RAV script against an exact candidate SHA
+# and exact SemVer target without mixing working-tree files with the candidate.
+# Mechanical RAV does not perform Lead semantic review of B components and does
+# not by itself qualify or authorize a release.
+name: Release Artifact Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Exact SemVer release target (for example 1.0.0-rc.1)
+        required: true
+        type: string
+      sha:
+        description: Exact 40-character lowercase candidate commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  COMPOSER_NO_INTERACTION: "1"
+  PHP_EXTENSIONS: pdo, pdo_mysql, mbstring, xml, dom, xmlwriter, tokenizer, phar, openssl, curl
+
+jobs:
+  rav-mechanical:
+    name: RAV mechanical (${{ inputs.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: none
+          coverage: none
+
+      - name: Verify PHP runtime security floor before Composer setup
+        run: php scripts/verify-php-floor.php
+
+      - name: Install pinned Composer 2.11.4 and verify capability
+        run: |
+          scripts/install-composer.sh
+          scripts/verify-composer-capability.sh
+
+      - name: Run mechanical Release Artifact Verification for exact target and SHA
+        env:
+          RAV_TARGET: ${{ inputs.target }}
+          RAV_SHA: ${{ inputs.sha }}
+        run: |
+          php scripts/verify-release-artifact.php \
+            --target="$RAV_TARGET" \
+            --sha="$RAV_SHA" \
+            --evidence-out="$RUNNER_TEMP/rav-evidence.json"
