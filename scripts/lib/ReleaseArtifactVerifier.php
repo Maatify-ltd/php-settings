@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\Settings\Tooling;
 
 use RuntimeException;
+use Throwable;
 
 require_once __DIR__ . '/ReleaseArtifactPolicy.php';
 
@@ -14,15 +15,33 @@ require_once __DIR__ . '/ReleaseArtifactPolicy.php';
  * COMPOSER_PACKAGE_STANDARD 11.0.0 §26).
  *
  * Isolates the exact candidate SHA in a fresh detached clone (never reading the caller's
- * dirty or working tree), builds both `git archive` and `composer archive` for that exact
- * SHA, verifies all mechanical `A` obligations and archive safety/byte-correspondence, and
- * emits reviewable evidence surfacing all `B` semantic obligations for Lead review without
- * claiming semantic acceptance or release qualification.
+ * dirty or working tree), proves every file in the isolated checkout matches the exact Git
+ * blobs of that SHA, verifies engine identity when the candidate tree contains this verifier,
+ * builds both `git archive` and `composer archive` for that exact SHA, verifies all mechanical
+ * `A` obligations and archive safety/byte-correspondence, and emits reviewable evidence
+ * surfacing all `B` semantic obligations for Lead review without claiming semantic acceptance
+ * or release qualification.
  */
 final class ReleaseArtifactVerifier
 {
     /**
+     * Repository-relative paths of the verifier engine files whose SHA-256 identity
+     * is bound to the evidence and reconciled with the candidate SHA when present.
+     *
+     * @var list<string>
+     */
+    private const ENGINE_FILES = [
+        'scripts/verify-release-artifact.php',
+        'scripts/lib/ReleaseArtifactPolicy.php',
+        'scripts/lib/ReleaseArtifactVerifier.php',
+    ];
+
+    /**
      * Runs mechanical RAV against an exact candidate commit SHA and exact SemVer target.
+     *
+     * Always writes the evidence report to $evidenceOutPath when provided (including on
+     * early failure) so a stale PASS file from a previous run can never be mistaken for
+     * evidence of a failed invocation.
      *
      * @return array<string, mixed>
      */
@@ -47,7 +66,7 @@ final class ReleaseArtifactVerifier
         }
 
         if ($errors !== []) {
-            return $this->buildFailureReport($target, $sha, null, $errors);
+            return $this->finalizeReport($this->buildFailureReport($target, $sha, null, $errors), $evidenceOutPath);
         }
         assert(is_string($realRepo));
 
@@ -60,11 +79,14 @@ final class ReleaseArtifactVerifier
         );
         $resolvedSha = trim($resolveCommit['stdout']);
         if ($resolveCommit['exit_code'] !== 0 || $resolvedSha !== $sha) {
-            return $this->buildFailureReport(
-                $target,
-                $sha,
-                null,
-                [sprintf('Candidate SHA %s does not resolve to an exact commit object in %s.', $sha, $realRepo)],
+            return $this->finalizeReport(
+                $this->buildFailureReport(
+                    $target,
+                    $sha,
+                    null,
+                    [sprintf('Candidate SHA %s does not resolve to an exact commit object in %s.', $sha, $realRepo)],
+                ),
+                $evidenceOutPath,
             );
         }
 
@@ -75,11 +97,14 @@ final class ReleaseArtifactVerifier
         );
         $treeSha = trim($resolveTree['stdout']);
         if ($resolveTree['exit_code'] !== 0 || !ReleaseArtifactPolicy::isValidCommitSha($treeSha)) {
-            return $this->buildFailureReport(
-                $target,
-                $sha,
-                null,
-                [sprintf('Unable to resolve tree SHA for candidate commit %s.', $sha)],
+            return $this->finalizeReport(
+                $this->buildFailureReport(
+                    $target,
+                    $sha,
+                    null,
+                    [sprintf('Unable to resolve tree SHA for candidate commit %s.', $sha)],
+                ),
+                $evidenceOutPath,
             );
         }
 
@@ -112,7 +137,10 @@ final class ReleaseArtifactVerifier
                 $isolatedEnv,
             );
             if ($clone['exit_code'] !== 0) {
-                return $this->buildFailureReport($target, $sha, $treeSha, ['Isolated local clone failed: ' . trim($clone['stderr'])]);
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, ['Isolated local clone failed: ' . trim($clone['stderr'])]),
+                    $evidenceOutPath,
+                );
             }
 
             $checkout = ReleaseArtifactPolicy::runCommand(
@@ -121,7 +149,10 @@ final class ReleaseArtifactVerifier
                 $isolatedEnv,
             );
             if ($checkout['exit_code'] !== 0) {
-                return $this->buildFailureReport($target, $sha, $treeSha, ['Isolated detached checkout failed: ' . trim($checkout['stderr'])]);
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, ['Isolated detached checkout failed: ' . trim($checkout['stderr'])]),
+                    $evidenceOutPath,
+                );
             }
 
             $headCheck = ReleaseArtifactPolicy::runCommand(
@@ -130,7 +161,10 @@ final class ReleaseArtifactVerifier
                 $isolatedEnv,
             );
             if ($headCheck['exit_code'] !== 0 || trim($headCheck['stdout']) !== $sha) {
-                return $this->buildFailureReport($target, $sha, $treeSha, ['Isolated checkout HEAD does not match exact candidate SHA.']);
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, ['Isolated checkout HEAD does not match exact candidate SHA.']),
+                    $evidenceOutPath,
+                );
             }
 
             $statusCheck = ReleaseArtifactPolicy::runCommand(
@@ -139,20 +173,51 @@ final class ReleaseArtifactVerifier
                 $isolatedEnv,
             );
             if ($statusCheck['exit_code'] !== 0 || trim($statusCheck['stdout']) !== '') {
-                return $this->buildFailureReport($target, $sha, $treeSha, ['Isolated candidate checkout is not clean.']);
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, ['Isolated candidate checkout is not clean.']),
+                    $evidenceOutPath,
+                );
+            }
+
+            // 2. Prove every file in the isolated checkout matches the exact Git blobs of $sha
+            $candidateHashes = $this->hashCandidateTree($checkoutDir);
+            $blobErrors = $this->verifyCheckoutMatchesGitBlobs($checkoutDir, $sha, $isolatedEnv, $candidateHashes);
+            if ($blobErrors !== []) {
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, $blobErrors),
+                    $evidenceOutPath,
+                );
+            }
+
+            // 3. Record running engine identity and enforce exact match when candidate contains this engine
+            $engineInfo = $this->verifyEngineIdentity($candidateHashes);
+            if ($engineInfo['errors'] !== []) {
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, $engineInfo['errors']),
+                    $evidenceOutPath,
+                );
             }
 
             $composerVersionCmd = ReleaseArtifactPolicy::runCommand(['composer', '--version'], $checkoutDir, $isolatedEnv);
+            if ($composerVersionCmd['exit_code'] !== 0 || trim($composerVersionCmd['stdout']) === '') {
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, ['Unable to determine Composer version: ' . trim($composerVersionCmd['stderr'])]),
+                    $evidenceOutPath,
+                );
+            }
             $composerVersion = trim($composerVersionCmd['stdout']);
 
-            // 2. Build actual git archive and composer archive for the exact SHA
+            // 4. Build actual git archive and composer archive for the exact SHA
             $gitArchiveCmd = ReleaseArtifactPolicy::runCommand(
                 ['git', '-C', $checkoutDir, 'archive', '--format=tar', '--output=' . $gitArchivePath, $sha],
                 $checkoutDir,
                 $isolatedEnv,
             );
             if ($gitArchiveCmd['exit_code'] !== 0 || !is_file($gitArchivePath)) {
-                return $this->buildFailureReport($target, $sha, $treeSha, ['git archive failed: ' . trim($gitArchiveCmd['stderr'])]);
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, ['git archive failed: ' . trim($gitArchiveCmd['stderr'])]),
+                    $evidenceOutPath,
+                );
             }
 
             $composerArchiveCmd = ReleaseArtifactPolicy::runCommand(
@@ -161,7 +226,10 @@ final class ReleaseArtifactVerifier
                 $isolatedEnv,
             );
             if ($composerArchiveCmd['exit_code'] !== 0 || !is_file($composerArchivePath)) {
-                return $this->buildFailureReport($target, $sha, $treeSha, ['composer archive failed: ' . trim($composerArchiveCmd['stderr'] . "\n" . $composerArchiveCmd['stdout'])]);
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, ['composer archive failed: ' . trim($composerArchiveCmd['stderr'] . "\n" . $composerArchiveCmd['stdout'])]),
+                    $evidenceOutPath,
+                );
             }
 
             $extractGit = ReleaseArtifactPolicy::runCommand(
@@ -170,7 +238,10 @@ final class ReleaseArtifactVerifier
                 $isolatedEnv,
             );
             if ($extractGit['exit_code'] !== 0) {
-                return $this->buildFailureReport($target, $sha, $treeSha, ['Failed to extract git archive: ' . trim($extractGit['stderr'])]);
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, ['Failed to extract git archive: ' . trim($extractGit['stderr'])]),
+                    $evidenceOutPath,
+                );
             }
 
             $extractComposer = ReleaseArtifactPolicy::runCommand(
@@ -179,11 +250,13 @@ final class ReleaseArtifactVerifier
                 $isolatedEnv,
             );
             if ($extractComposer['exit_code'] !== 0) {
-                return $this->buildFailureReport($target, $sha, $treeSha, ['Failed to extract composer archive: ' . trim($extractComposer['stderr'])]);
+                return $this->finalizeReport(
+                    $this->buildFailureReport($target, $sha, $treeSha, ['Failed to extract composer archive: ' . trim($extractComposer['stderr'])]),
+                    $evidenceOutPath,
+                );
             }
 
-            // 3. Hash candidate checkout tree (excluding .git/) and both extracted archives
-            $candidateHashes = $this->hashCandidateTree($checkoutDir);
+            // 5. Hash both extracted archives
             $gitArchiveFileHashes = ReleaseArtifactPolicy::hashDirectory($gitExtractDir);
             $composerArchiveFileHashes = ReleaseArtifactPolicy::hashDirectory($composerExtractDir);
 
@@ -193,7 +266,7 @@ final class ReleaseArtifactVerifier
                 throw new RuntimeException('Unable to compute SHA-256 hash of built archives.');
             }
 
-            // 4. Execute mechanical A obligations (§2.5.1, §2.5.2)
+            // 6. Execute mechanical A obligations (§2.5.1, §2.5.2)
             $manifestCheck = $this->checkManifest($checkoutDir, $isolatedEnv, $candidateHashes, $gitArchiveFileHashes, $composerArchiveFileHashes);
             $filesCheck = $this->checkRequiredFilesAndLinks($candidateHashes, $gitArchiveFileHashes, $composerArchiveFileHashes, $gitExtractDir, $composerExtractDir);
             $distCheck = $this->checkDistributionSafetyAndCorrespondence($candidateHashes, $gitArchiveFileHashes, $composerArchiveFileHashes);
@@ -310,6 +383,8 @@ final class ReleaseArtifactVerifier
                 'target' => $target,
                 'candidate_sha' => $sha,
                 'candidate_tree_sha' => $treeSha,
+                'candidate_blobs_verified' => true,
+                'verifier_engine' => $engineInfo['details'],
                 'composer_version' => $composerVersion,
                 'mechanical_status' => $mechanicalPass ? 'PASS' : 'FAIL',
                 'qualification_status' => 'NOT_QUALIFIED_BY_MECHANICAL_RUN_ALONE',
@@ -334,19 +409,16 @@ final class ReleaseArtifactVerifier
                 'errors' => $allErrors,
             ];
 
-            if ($evidenceOutPath !== null && $evidenceOutPath !== '') {
-                $this->writeEvidenceFile($evidenceOutPath, $report);
-            }
-
-            return $report;
+            return $this->finalizeReport($report, $evidenceOutPath);
         } finally {
             ReleaseArtifactPolicy::removeDirectory($workDir);
         }
     }
 
     /**
-     * Mechanical `RP-CL-STRUCT` check: exact undated target heading exists, is unique,
-     * has no date, and appears as the first release section (after optional [Unreleased]).
+     * Mechanical `RP-CL-STRUCT` check: exact undated target heading exists outside
+     * fenced code blocks, is unique, has no date, and appears as the first release
+     * section (after optional [Unreleased]).
      *
      * @return array{ok: bool, errors: list<string>, details: array<string, mixed>}
      */
@@ -356,8 +428,10 @@ final class ReleaseArtifactVerifier
         $exactHeading = sprintf('## [%s]', $target);
         $escapedTarget = preg_quote($target, '/');
 
-        $undatedMatches = preg_match_all('/^## \[' . $escapedTarget . '\]$/m', $content);
-        $datedMatches = preg_match_all('/^## \[' . $escapedTarget . '\]\s*-\s*.+$/m', $content);
+        $outsideFences = $this->stripFencedCodeBlocks($content);
+
+        $undatedMatches = preg_match_all('/^## \[' . $escapedTarget . '\]$/m', $outsideFences);
+        $datedMatches = preg_match_all('/^## \[' . $escapedTarget . '\]\s*-\s*.+$/m', $outsideFences);
 
         if ($undatedMatches === false || $datedMatches === false) {
             return ['ok' => false, 'errors' => ['Failed to parse CHANGELOG.md headings.'], 'details' => []];
@@ -372,8 +446,8 @@ final class ReleaseArtifactVerifier
             $errors[] = sprintf('CHANGELOG.md contains duplicate target sections for %s (%d occurrences).', $exactHeading, $undatedMatches);
         }
 
-        // Check position: first non-[Unreleased] H2 release section must be `## [<target>]`.
-        preg_match_all('/^## \[([^\]]+)\](.*)$/m', $content, $sectionMatches, PREG_SET_ORDER);
+        // Check position: first non-[Unreleased] H2 release section outside fences must be `## [<target>]`.
+        preg_match_all('/^## \[([^\]]+)\](.*)$/m', $outsideFences, $sectionMatches, PREG_SET_ORDER);
         $releaseSections = [];
         foreach ($sectionMatches as $match) {
             $label = $match[1];
@@ -407,6 +481,11 @@ final class ReleaseArtifactVerifier
     /**
      * Mechanical A checks for `RP-ID-TARGET` and `RP-INSTALL` in README.md.
      *
+     * Establishes deterministic presence of the exact target and exact install command,
+     * rejects unqualified generic `composer require maatify/php-settings` without a version
+     * target, and surfaces all install commands and the `## Installation` section to Lead B
+     * review (without regex-banning permitted time-scoped historical commands under §8.1.2).
+     *
      * @return array{
      *     id_target: array{ok: bool, errors: list<string>, details: array<string, mixed>},
      *     install: array{ok: bool, errors: list<string>, details: array<string, mixed>}
@@ -421,29 +500,33 @@ final class ReleaseArtifactVerifier
             $idErrors[] = sprintf('README.md does not mention exact release target "%s".', $target);
         }
 
+        $installSection = $this->extractMarkdownSection($content, '## Installation');
         $installErrors = [];
         $expectedCommand = sprintf('composer require %s:%s', ReleaseArtifactPolicy::PACKAGE_NAME, $target);
-        if (!str_contains($content, $expectedCommand)) {
-            $installErrors[] = sprintf('README.md is missing the exact target install command "%s".', $expectedCommand);
+
+        if ($installSection === null) {
+            $installErrors[] = 'README.md is missing the "## Installation" section.';
+        } elseif (!str_contains($installSection, $expectedCommand)) {
+            $installErrors[] = sprintf('README.md "## Installation" section is missing the exact target install command "%s".', $expectedCommand);
         }
 
-        // Reject unqualified generic install command `composer require maatify/php-settings`
-        // (i.e. not followed by `:<exact-target>`).
+        // Collect all `composer require maatify/php-settings...` occurrences for review;
+        // fail mechanically only on an unqualified bare install command (no `:version`).
+        $observedCommands = [];
         $escapedPkg = preg_quote(ReleaseArtifactPolicy::PACKAGE_NAME, '/');
         if (preg_match_all('/composer\s+require\s+' . $escapedPkg . '(?::([^\s`"\']+))?/', $content, $cmdMatches, PREG_SET_ORDER) !== false) {
             foreach ($cmdMatches as $match) {
+                $observedCommands[] = $match[0];
                 $constraint = $match[1] ?? null;
-                if ($constraint !== $target) {
+                if ($constraint === null || $constraint === '') {
                     $installErrors[] = sprintf(
-                        'README.md contains non-exact install command "%s" (expected exact target "%s").',
+                        'README.md contains unqualified generic install command "%s" (exact target "%s" is required).',
                         $match[0],
                         $expectedCommand,
                     );
                 }
             }
         }
-
-        $installSection = $this->extractMarkdownSection($content, '## Installation');
 
         return [
             'id_target' => [
@@ -458,6 +541,7 @@ final class ReleaseArtifactVerifier
                 'errors' => $installErrors,
                 'details' => [
                     'expected_command' => $expectedCommand,
+                    'observed_install_commands' => $observedCommands,
                     'installation_section_excerpt' => $installSection,
                 ],
             ],
@@ -466,6 +550,10 @@ final class ReleaseArtifactVerifier
 
     /**
      * Mechanical A check for `RP-SEC-LIFECYCLE` in SECURITY.md.
+     *
+     * Verifies presence of `## Supported versions` and the exact artifact lifecycle target
+     * identity; leaves semantic judgment of support-line wording (including whether an
+     * existing Stable line or negation is stated) to Lead B review.
      *
      * @return array{ok: bool, errors: list<string>, details: array<string, mixed>}
      */
@@ -476,27 +564,19 @@ final class ReleaseArtifactVerifier
             $errors[] = 'SECURITY.md is empty or missing.';
         }
 
-        $hasSupportedHeading = preg_match('/^## Supported [Vv]ersions$/m', $content) === 1;
-        if (!$hasSupportedHeading) {
-            $errors[] = 'SECURITY.md is missing a "## Supported versions" section.';
-        }
-
-        if (ReleaseArtifactPolicy::isPrereleaseTarget($target)) {
-            if (!str_contains($content, $target)) {
-                $errors[] = sprintf('SECURITY.md does not label the release artifact lifecycle identity "%s".', $target);
-            }
-            if (stripos($content, 'actively supported release line') !== false) {
-                $errors[] = 'SECURITY.md claims an actively supported release line for a pre-release target without an established Stable line.';
-            }
-        }
-
         $supportedSection = $this->extractMarkdownSection($content, '## Supported versions')
             ?? $this->extractMarkdownSection($content, '## Supported Versions');
+        if ($supportedSection === null) {
+            $errors[] = 'SECURITY.md is missing a "## Supported versions" section.';
+        } elseif (!str_contains($supportedSection, $target)) {
+            $errors[] = sprintf('SECURITY.md "## Supported versions" section does not identify the release artifact lifecycle target "%s".', $target);
+        }
 
         return [
             'ok' => $errors === [],
             'errors' => $errors,
             'details' => [
+                'target_present_in_supported_versions' => $supportedSection !== null && str_contains($supportedSection, $target),
                 'supported_versions_section' => $supportedSection,
             ],
         ];
@@ -522,7 +602,8 @@ final class ReleaseArtifactVerifier
                 continue;
             }
 
-            if (preg_match_all('/\]\(([^)\s]+)\)/', $content, $matches) === false) {
+            $outsideFences = $this->stripFencedCodeBlocks($content);
+            if (preg_match_all('/\]\(([^)\s]+)\)/', $outsideFences, $matches) === false) {
                 continue;
             }
             foreach ($matches[1] as $link) {
@@ -548,6 +629,163 @@ final class ReleaseArtifactVerifier
         }
 
         return $errors;
+    }
+
+    /**
+     * Verifies that every file in the isolated checkout matches the exact Git blobs and
+     * executable modes recorded by `git ls-tree -r -z <sha>` with no extra/missing files.
+     *
+     * @param array<string, string> $env
+     * @param array<string, string> $candidateHashes
+     * @return list<string>
+     */
+    private function verifyCheckoutMatchesGitBlobs(
+        string $checkoutDir,
+        string $sha,
+        array $env,
+        array $candidateHashes,
+    ): array {
+        $errors = [];
+        $lsTree = ReleaseArtifactPolicy::runCommand(
+            ['git', '-C', $checkoutDir, 'ls-tree', '-r', '-z', $sha],
+            $checkoutDir,
+            $env,
+        );
+        if ($lsTree['exit_code'] !== 0) {
+            return ['Failed to enumerate candidate Git tree blobs via git ls-tree: ' . trim($lsTree['stderr'])];
+        }
+
+        $treePaths = [];
+        $entries = explode("\0", $lsTree['stdout']);
+        foreach ($entries as $entry) {
+            if ($entry === '') {
+                continue;
+            }
+            $tabPos = strpos($entry, "\t");
+            if ($tabPos === false) {
+                $errors[] = 'Malformed git ls-tree entry.';
+                continue;
+            }
+            $meta = substr($entry, 0, $tabPos);
+            $path = substr($entry, $tabPos + 1);
+            $metaParts = preg_split('/\s+/', $meta);
+            if (!is_array($metaParts) || count($metaParts) < 3) {
+                $errors[] = sprintf('Malformed git ls-tree metadata for "%s".', $path);
+                continue;
+            }
+            $mode = $metaParts[0];
+            $expectedBlob = $metaParts[2];
+            $treePaths[$path] = true;
+
+            $fullPath = $checkoutDir . '/' . $path;
+            if (!is_file($fullPath) || is_link($fullPath)) {
+                $errors[] = sprintf('Candidate checkout entry "%s" is missing or is a symlink.', $path);
+                continue;
+            }
+
+            $hashObj = ReleaseArtifactPolicy::runCommand(
+                ['git', '-C', $checkoutDir, 'hash-object', '--no-filters', '--', $path],
+                $checkoutDir,
+                $env,
+            );
+            if ($hashObj['exit_code'] !== 0 || trim($hashObj['stdout']) !== $expectedBlob) {
+                $errors[] = sprintf('Candidate checkout file "%s" does not match Git blob %s.', $path, $expectedBlob);
+            }
+
+            if ($mode === '100644' && is_executable($fullPath)) {
+                $errors[] = sprintf('Candidate checkout file "%s" is executable despite mode 100644.', $path);
+            } elseif ($mode === '100755' && !is_executable($fullPath)) {
+                $errors[] = sprintf('Candidate checkout file "%s" is not executable despite mode 100755.', $path);
+            } elseif ($mode !== '100644' && $mode !== '100755') {
+                $errors[] = sprintf('Unsupported Git tree mode "%s" for "%s".', $mode, $path);
+            }
+        }
+
+        foreach (array_keys($candidateHashes) as $checkedOutPath) {
+            if (!isset($treePaths[$checkedOutPath])) {
+                $errors[] = sprintf('Isolated candidate checkout contains unexpected file "%s" not in Git tree.', $checkedOutPath);
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * Records the exact SHA-256 identity of the running verifier engine and verifies it
+     * matches the candidate SHA's own verifier files whenever the candidate tree contains them.
+     *
+     * @param array<string, string> $candidateHashes
+     * @return array{errors: list<string>, details: array<string, mixed>}
+     */
+    private function verifyEngineIdentity(array $candidateHashes): array
+    {
+        $engineRoot = dirname(__DIR__, 2);
+        $runningHashes = [];
+        $errors = [];
+        $candidateContainsEngine = false;
+
+        foreach (self::ENGINE_FILES as $rel) {
+            $full = $engineRoot . '/' . $rel;
+            $digest = is_file($full) ? hash_file('sha256', $full) : false;
+            $runningHashes[$rel] = is_string($digest) ? $digest : null;
+
+            if (array_key_exists($rel, $candidateHashes)) {
+                $candidateContainsEngine = true;
+                if (!is_string($digest) || $candidateHashes[$rel] !== $digest) {
+                    $errors[] = sprintf(
+                        'Running RAV engine file "%s" does not match the exact blob in candidate SHA (run the verifier from the exact candidate checkout).',
+                        $rel,
+                    );
+                }
+            }
+        }
+
+        return [
+            'errors' => $errors,
+            'details' => [
+                'files_sha256' => $runningHashes,
+                'candidate_contains_engine' => $candidateContainsEngine,
+                'engine_matches_candidate_sha' => $candidateContainsEngine ? $errors === [] : null,
+            ],
+        ];
+    }
+
+    /**
+     * Strips CommonMark fenced code blocks (``` or ~~~) while preserving line structure
+     * outside fences so headings/links inside examples are never mistaken for document structure.
+     */
+    private function stripFencedCodeBlocks(string $markdown): string
+    {
+        $lines = preg_split('/\R/', $markdown);
+        if (!is_array($lines)) {
+            return $markdown;
+        }
+
+        $result = [];
+        $inFence = false;
+        $fenceChar = '';
+        $fenceLen = 0;
+
+        foreach ($lines as $line) {
+            if (!$inFence) {
+                if (preg_match('/^ {0,3}(`{3,}|~{3,})/', $line, $m) === 1) {
+                    $inFence = true;
+                    $fenceChar = $m[1][0];
+                    $fenceLen = strlen($m[1]);
+                    continue;
+                }
+                $result[] = $line;
+            } else {
+                $escapedChar = preg_quote($fenceChar, '/');
+                if (preg_match('/^ {0,3}' . $escapedChar . '{' . $fenceLen . ',}\s*$/', $line) === 1) {
+                    $inFence = false;
+                    $fenceChar = '';
+                    $fenceLen = 0;
+                }
+            }
+        }
+
+        return implode("\n", $result);
     }
 
     /**
@@ -766,18 +1004,47 @@ final class ReleaseArtifactVerifier
     }
 
     /**
+     * Writes the report to $evidenceOutPath on EVERY outcome (including early failures)
+     * so stale PASS evidence is always overwritten, and records exact write status/SHA-256.
+     *
      * @param array<string, mixed> $report
+     * @return array<string, mixed>
      */
-    private function writeEvidenceFile(string $path, array $report): void
+    private function finalizeReport(array $report, ?string $evidenceOutPath): array
     {
-        $dir = dirname($path);
-        if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
-            throw new RuntimeException(sprintf('Unable to create directory for evidence output: %s', $dir));
+        $report['evidence_written'] = false;
+        $report['evidence_path'] = null;
+        $report['evidence_sha256'] = null;
+
+        if ($evidenceOutPath === null || $evidenceOutPath === '') {
+            return $report;
         }
 
-        $json = json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        if (file_put_contents($path, $json . "\n") === false) {
-            throw new RuntimeException(sprintf('Unable to write evidence file: %s', $path));
+        try {
+            $dir = dirname($evidenceOutPath);
+            if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new RuntimeException(sprintf('Unable to create directory for evidence output: %s', $dir));
+            }
+
+            $payload = $report;
+            unset($payload['evidence_written'], $payload['evidence_path'], $payload['evidence_sha256']);
+            $json = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            if (file_put_contents($evidenceOutPath, $json . "\n") === false) {
+                throw new RuntimeException(sprintf('Unable to write evidence file: %s', $evidenceOutPath));
+            }
+
+            $digest = hash_file('sha256', $evidenceOutPath);
+            $report['evidence_written'] = true;
+            $report['evidence_path'] = $evidenceOutPath;
+            $report['evidence_sha256'] = is_string($digest) ? $digest : null;
+        } catch (Throwable $e) {
+            $report['mechanical_status'] = 'FAIL';
+            $report['qualification_status'] = 'NOT_QUALIFIED';
+            $existingErrors = is_array($report['errors'] ?? null) ? $report['errors'] : [];
+            $existingErrors[] = 'Evidence write failed: ' . $e->getMessage();
+            $report['errors'] = $existingErrors;
         }
+
+        return $report;
     }
 }

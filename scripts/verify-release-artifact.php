@@ -74,8 +74,20 @@ if ($jsonOnly) {
         echo sprintf("  - composer archive: sha256=%s (%d files)\n", $compSha, $compCount);
     }
 
-    if ($evidenceOut !== null) {
-        echo sprintf("\nEvidence written to: %s\n", $evidenceOut);
+    if (isset($report['release_facing_hashes']) && is_array($report['release_facing_hashes'])) {
+        echo "\nRelease-facing file SHA-256 (candidate / git / composer):\n";
+        foreach ($report['release_facing_hashes'] as $file => $hashes) {
+            if (!is_array($hashes)) {
+                continue;
+            }
+            $cHash = is_string($hashes['candidate_sha256'] ?? null) ? $hashes['candidate_sha256'] : 'missing';
+            echo sprintf("  - %-32s %s\n", (string) $file, $cHash);
+        }
+    }
+
+    if (($report['evidence_written'] ?? false) === true && is_string($report['evidence_path'] ?? null)) {
+        $evSha = is_string($report['evidence_sha256'] ?? null) ? $report['evidence_sha256'] : 'unknown';
+        echo sprintf("\nEvidence written to: %s (sha256=%s)\n", $report['evidence_path'], $evSha);
     }
 
     if (isset($report['errors']) && is_array($report['errors']) && $report['errors'] !== []) {

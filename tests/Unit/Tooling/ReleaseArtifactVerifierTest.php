@@ -12,18 +12,93 @@ require_once dirname(__DIR__, 3) . '/scripts/lib/ReleaseArtifactVerifier.php';
 
 /**
  * Positive and negative unit tests for the repository-owned mechanical Release
- * Artifact Verification (RAV) engine (CI_WORKFLOW_STANDARD 10.2.0 §§2.5–2.5.2).
+ * Artifact Verification (RAV) engine and subprocess/environment policy
+ * (CI_WORKFLOW_STANDARD 10.2.0 §§2.5–2.5.2).
  */
 final class ReleaseArtifactVerifierTest extends TestCase
 {
-    public function testRejectsInvalidTargetAndInvalidShaFailClosed(): void
+    public function testSubprocessRunnerDrainsLargeStderrBeforeStdoutWithoutDeadlock(): void
     {
-        $verifier = new ReleaseArtifactVerifier();
-        $report = $verifier->verify(dirname(__DIR__, 3), 'not-a-semver', 'deadbeef');
+        $env = ReleaseArtifactPolicy::cleanEnvironment();
+        $cwd = dirname(__DIR__, 3);
 
-        self::assertSame('FAIL', $report['mechanical_status']);
-        self::assertIsArray($report['errors']);
-        self::assertGreaterThanOrEqual(2, count($report['errors']));
+        // Child writes 256 KiB to STDERR (exceeding OS pipe buffer) before writing STDOUT and exiting 0.
+        $ok = ReleaseArtifactPolicy::runCommand(
+            [PHP_BINARY, '-r', 'fwrite(STDERR, str_repeat("E", 262144)); fwrite(STDOUT, "OK_STDOUT");'],
+            $cwd,
+            $env,
+        );
+        self::assertSame(0, $ok['exit_code']);
+        self::assertSame(262144, strlen($ok['stderr']));
+        self::assertSame('OK_STDOUT', $ok['stdout']);
+
+        // Child writes 256 KiB to STDERR + STDOUT and exits non-zero (42).
+        $fail = ReleaseArtifactPolicy::runCommand(
+            [PHP_BINARY, '-r', 'fwrite(STDERR, str_repeat("X", 262144)); fwrite(STDOUT, "FAIL_OUT"); exit(42);'],
+            $cwd,
+            $env,
+        );
+        self::assertSame(42, $fail['exit_code']);
+        self::assertSame(262144, strlen($fail['stderr']));
+        self::assertSame('FAIL_OUT', $fail['stdout']);
+    }
+
+    public function testCleanEnvironmentStripsAllComposerAndGitOverridesIncludingRepoPackagist(): void
+    {
+        $previous = [
+            'COMPOSER_REPO_PACKAGIST' => getenv('COMPOSER_REPO_PACKAGIST'),
+            'COMPOSER_AUTH' => getenv('COMPOSER_AUTH'),
+            'COMPOSER' => getenv('COMPOSER'),
+            'GIT_DIR' => getenv('GIT_DIR'),
+            'GIT_WORK_TREE' => getenv('GIT_WORK_TREE'),
+        ];
+
+        try {
+            putenv('COMPOSER_REPO_PACKAGIST=https://mirror.invalid');
+            putenv('COMPOSER_AUTH={"http-basic":{}}');
+            putenv('COMPOSER=other.json');
+            putenv('GIT_DIR=/tmp/fake-git');
+            putenv('GIT_WORK_TREE=/tmp/fake-tree');
+
+            $clean = ReleaseArtifactPolicy::cleanEnvironment(['COMPOSER_HOME' => '/tmp/isolated-home']);
+
+            self::assertArrayNotHasKey('COMPOSER_REPO_PACKAGIST', $clean);
+            self::assertArrayNotHasKey('COMPOSER_AUTH', $clean);
+            self::assertArrayNotHasKey('COMPOSER', $clean);
+            self::assertArrayNotHasKey('GIT_DIR', $clean);
+            self::assertArrayNotHasKey('GIT_WORK_TREE', $clean);
+            self::assertSame('1', $clean['GIT_NO_REPLACE_OBJECTS']);
+            self::assertSame('1', $clean['COMPOSER_NO_INTERACTION']);
+            self::assertSame('/tmp/isolated-home', $clean['COMPOSER_HOME']);
+        } finally {
+            foreach ($previous as $key => $val) {
+                putenv($val === false ? $key : $key . '=' . $val);
+            }
+        }
+    }
+
+    public function testEarlyFailureOverwritesStalePassEvidenceFileAndRecordsWriteStatus(): void
+    {
+        $work = ReleaseArtifactPolicy::createTempDir('maatify-rav-early-');
+
+        try {
+            $evidencePath = $work . '/rav-evidence.json';
+            file_put_contents($evidencePath, json_encode(['mechanical_status' => 'PASS'], JSON_THROW_ON_ERROR));
+
+            $verifier = new ReleaseArtifactVerifier();
+            $report = $verifier->verify(dirname(__DIR__, 3), 'not-a-semver', 'deadbeef', $evidencePath);
+
+            self::assertSame('FAIL', $report['mechanical_status']);
+            self::assertTrue($report['evidence_written']);
+            self::assertSame($evidencePath, $report['evidence_path']);
+            self::assertIsString($report['evidence_sha256']);
+
+            $written = json_decode((string) file_get_contents($evidencePath), true);
+            self::assertIsArray($written);
+            self::assertSame('FAIL', $written['mechanical_status'], 'Stale PASS file must be overwritten with FAIL report.');
+        } finally {
+            ReleaseArtifactPolicy::removeDirectory($work);
+        }
     }
 
     public function testRejectsUnresolvedCommitSha(): void
@@ -36,10 +111,11 @@ final class ReleaseArtifactVerifierTest extends TestCase
         );
 
         self::assertSame('FAIL', $report['mechanical_status']);
+        self::assertFalse($report['evidence_written']);
         self::assertStringContainsString('does not resolve', self::errorsAsText($report));
     }
 
-    public function testPositiveIsolatedCandidatePassesBothArchivesAndIgnoresDirtyWorktree(): void
+    public function testPositiveIsolatedCandidatePassesBothArchivesBlobsAndIgnoresDirtyWorktree(): void
     {
         $fixture = $this->createSyntheticCandidateRepo();
 
@@ -56,6 +132,8 @@ final class ReleaseArtifactVerifierTest extends TestCase
             $report = $verifier->verify($repo, '1.0.0-rc.1', $sha, $evidenceOut);
 
             self::assertSame('PASS', $report['mechanical_status'], self::errorsAsText($report));
+            self::assertTrue($report['candidate_blobs_verified']);
+            self::assertTrue($report['evidence_written']);
             self::assertSame('NOT_QUALIFIED_BY_MECHANICAL_RUN_ALONE', $report['qualification_status']);
             self::assertSame($sha, $report['candidate_sha']);
             self::assertSame('1.0.0-rc.1', $report['target']);
@@ -77,6 +155,25 @@ final class ReleaseArtifactVerifierTest extends TestCase
             self::assertIsArray($report['obligations']['RP-INSTALL']);
             self::assertSame('PASS', $report['obligations']['RP-INSTALL']['mechanical_status']);
             self::assertSame('PENDING_LEAD_SEMANTIC_REVIEW', $report['obligations']['RP-INSTALL']['semantic_status']);
+        } finally {
+            ReleaseArtifactPolicy::removeDirectory($fixture['work']);
+        }
+    }
+
+    public function testFailsWhenCandidateContainsDifferentRavEngineFile(): void
+    {
+        $fixture = $this->createSyntheticCandidateRepo(
+            extraFiles: [
+                'scripts/verify-release-artifact.php' => "<?php\n// mismatched verifier script\n",
+            ],
+        );
+
+        try {
+            $verifier = new ReleaseArtifactVerifier();
+            $report = $verifier->verify($fixture['repo'], '1.0.0-rc.1', $fixture['sha']);
+
+            self::assertSame('FAIL', $report['mechanical_status']);
+            self::assertStringContainsString('does not match the exact blob in candidate SHA', self::errorsAsText($report));
         } finally {
             ReleaseArtifactPolicy::removeDirectory($fixture['work']);
         }
@@ -138,79 +235,92 @@ final class ReleaseArtifactVerifierTest extends TestCase
         }
     }
 
-    public function testChangelogStructureRejectsPrematureDateMissingOrDuplicateHeading(): void
+    public function testChangelogStructureIgnoresHeadingsInsideFencedCodeBlocks(): void
     {
         $verifier = new ReleaseArtifactVerifier();
 
-        $dated = $verifier->checkChangelogStructure("# Changelog\n\n## [1.0.0-rc.1] - 2026-12-18\n", '1.0.0-rc.1');
-        self::assertFalse($dated['ok']);
+        // Negative: target heading ONLY inside a fenced code block MUST FAIL
+        $fencedOnly = "# Changelog\n\n```markdown\n## [1.0.0-rc.1]\n```\n";
+        self::assertFalse($verifier->checkChangelogStructure($fencedOnly, '1.0.0-rc.1')['ok']);
 
-        $missing = $verifier->checkChangelogStructure("# Changelog\n\n## [Unreleased]\n", '1.0.0-rc.1');
-        self::assertFalse($missing['ok']);
+        // Positive: real undated target outside fences + illustrative dated/duplicate heading inside fence MUST PASS
+        $withExampleFence = "# Changelog\n\n## [1.0.0-rc.1]\n\n### Added\n\nExample template:\n\n```markdown\n## [1.0.0-rc.1] - 2026-01-01\n## [1.0.0-rc.1]\n```\n";
+        self::assertTrue($verifier->checkChangelogStructure($withExampleFence, '1.0.0-rc.1')['ok']);
 
-        $duplicate = $verifier->checkChangelogStructure("# Changelog\n\n## [1.0.0-rc.1]\n\n## [1.0.0-rc.1]\n", '1.0.0-rc.1');
-        self::assertFalse($duplicate['ok']);
+        // Negative: premature date outside fence
+        self::assertFalse($verifier->checkChangelogStructure("# Changelog\n\n## [1.0.0-rc.1] - 2026-12-18\n", '1.0.0-rc.1')['ok']);
 
-        $valid = $verifier->checkChangelogStructure("# Changelog\n\n## [Unreleased]\n\n## [1.0.0-rc.1]\n", '1.0.0-rc.1');
-        self::assertTrue($valid['ok']);
+        // Negative: duplicate outside fence
+        self::assertFalse($verifier->checkChangelogStructure("# Changelog\n\n## [1.0.0-rc.1]\n\n## [1.0.0-rc.1]\n", '1.0.0-rc.1')['ok']);
+
+        // Positive: optional [Unreleased] above target
+        self::assertTrue($verifier->checkChangelogStructure("# Changelog\n\n## [Unreleased]\n\n## [1.0.0-rc.1]\n", '1.0.0-rc.1')['ok']);
     }
 
-    public function testReadmeMechanicalRejectsGenericOrWrongTargetInstallCommand(): void
+    public function testReadmeMechanicalRequiresExactCommandAndAllowsPermittedHistoricalCommandForLeadReview(): void
     {
         $verifier = new ReleaseArtifactVerifier();
 
+        // Negative: unqualified generic install command
         $generic = $verifier->checkReadmeMechanical(
             "Target 1.0.0-rc.1\n\n## Installation\n\n```bash\ncomposer require maatify/php-settings\n```\n",
             '1.0.0-rc.1',
         );
         self::assertFalse($generic['install']['ok']);
 
+        // Negative: missing exact target command
         $wrongTarget = $verifier->checkReadmeMechanical(
             "Target 1.0.0-rc.1\n\n## Installation\n\n```bash\ncomposer require maatify/php-settings:1.0.0\n```\n",
             '1.0.0-rc.1',
         );
         self::assertFalse($wrongTarget['install']['ok']);
 
-        $exact = $verifier->checkReadmeMechanical(
-            "Target 1.0.0-rc.1\n\n## Installation\n\n```bash\ncomposer require maatify/php-settings:1.0.0-rc.1\n```\n",
-            '1.0.0-rc.1',
+        // Positive: exact target command alongside a time-scoped historical RC command (Presentation §8.1.2)
+        $withHistorical = $verifier->checkReadmeMechanical(
+            "Target 1.0.0\n\n## Installation\n\n```bash\ncomposer require maatify/php-settings:1.0.0\n```\n\nHistorical RC at qualification:\n\n```bash\ncomposer require maatify/php-settings:1.0.0-rc.1\n```\n",
+            '1.0.0',
         );
-        self::assertTrue($exact['id_target']['ok']);
-        self::assertTrue($exact['install']['ok']);
+        self::assertTrue($withHistorical['id_target']['ok']);
+        self::assertTrue($withHistorical['install']['ok']);
     }
 
-    public function testSecurityMechanicalRejectsActiveStableClaimOnPrerelease(): void
+    public function testSecurityMechanicalChecksTargetPresenceAndLeavesSemanticSupportJudgmentToLead(): void
     {
         $verifier = new ReleaseArtifactVerifier();
 
-        $bad = $verifier->checkSecurityMechanical(
-            "# Security Policy\n\n## Supported versions\n\n1.0.0-rc.1 is an actively supported release line.\n",
-            '1.0.0-rc.1',
-        );
-        self::assertFalse($bad['ok']);
-
+        // Negative: missing target identity in Supported versions
         $missingTarget = $verifier->checkSecurityMechanical(
             "# Security Policy\n\n## Supported versions\n\nNo supported Stable release line.\n",
             '1.0.0-rc.1',
         );
         self::assertFalse($missingTarget['ok']);
 
-        $good = $verifier->checkSecurityMechanical(
+        // Positive: RC target alongside an existing supported 1.x Stable line (Presentation §20.2 example)
+        $existingStable = $verifier->checkSecurityMechanical(
+            "# Security Policy\n\n## Supported versions\n\nArtifact lifecycle: 1.1.0-rc.1. The actively supported release line is 1.x.\n",
+            '1.1.0-rc.1',
+        );
+        self::assertTrue($existingStable['ok']);
+
+        // Positive: first RC with no supported Stable line
+        $firstRc = $verifier->checkSecurityMechanical(
             "# Security Policy\n\n## Supported versions\n\nRelease artifact lifecycle: 1.0.0-rc.1. No supported Stable release line.\n",
             '1.0.0-rc.1',
         );
-        self::assertTrue($good['ok']);
+        self::assertTrue($firstRc['ok']);
     }
 
     /**
      * Builds a minimal self-contained Git repository representing a candidate SHA.
      *
+     * @param array<string, string> $extraFiles
      * @return array{work: string, repo: string, sha: string}
      */
     private function createSyntheticCandidateRepo(
         bool $excludeGovernance = true,
         string $extraGitattributes = '',
         string $readmeExtra = '',
+        array $extraFiles = [],
     ): array {
         $work = ReleaseArtifactPolicy::createTempDir('maatify-rav-test-');
         $repo = $work . '/repo';
@@ -267,6 +377,14 @@ final class ReleaseArtifactVerifierTest extends TestCase
         file_put_contents($repo . '/.claude/skills/dummy.md', "adapter\n");
         file_put_contents($repo . '/docs/php-engineering-standards/STANDARDS_MANIFEST.md', "manifest\n");
         file_put_contents($repo . '/docs/decisions/DECISIONS_INDEX.md', "decisions\n");
+
+        foreach ($extraFiles as $rel => $content) {
+            $target = $repo . '/' . $rel;
+            if (!is_dir(dirname($target))) {
+                mkdir(dirname($target), 0700, true);
+            }
+            file_put_contents($target, $content);
+        }
 
         $env = ReleaseArtifactPolicy::cleanEnvironment([
             'GIT_AUTHOR_NAME' => 'Test',

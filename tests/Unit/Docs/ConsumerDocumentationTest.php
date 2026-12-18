@@ -164,15 +164,17 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertStringNotContainsString('Boundary:** the search matches the key or the administrator note', $section, 'The PDO behavior must not read as the general contract.');
     }
 
-    public function testReadmeBadgesMatchTheDevelopmentStateAndUseRepositoryLocalTruth(): void
+    public function testReadmeBadgesMatchTheRcArtifactIdentityAndTimeScopedPublicationState(): void
     {
         $readme = self::read('README.md');
 
-        self::assertStringContainsString('[![Status](https://img.shields.io/badge/Status-Development-blue)](README.md)', $readme);
+        self::assertStringContainsString('[![Status](https://img.shields.io/badge/Status-RC%20Artifact%20(Unpublished%20at%20Qualification)-blue)](CHANGELOG.md)', $readme);
+        self::assertStringContainsString('[![Target](https://img.shields.io/badge/Target-1.0.0--rc.1-blue)](CHANGELOG.md)', $readme);
         self::assertStringContainsString('[![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE)', $readme);
         self::assertStringContainsString('[![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)', $readme);
         self::assertMatchesRegularExpression('/\[!\[PHP\]\(https:\/\/img\.shields\.io\/badge\/PHP-[^)]+-8892BF\)\]\(composer\.json\)/', $readme);
 
+        self::assertStringNotContainsString('Status-Development-', $readme, 'An RC artifact must not retain an undated Development status badge.');
         self::assertStringNotContainsString('for-the-badge', $readme, 'The README default badge style is the small Shields style.');
         self::assertStringNotContainsString('packagist.org', strtolower($readme), 'An unpublished package has no Packagist surface.');
         self::assertStringNotContainsString('img.shields.io/packagist', $readme);

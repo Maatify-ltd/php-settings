@@ -58,41 +58,28 @@ final class ReleaseArtifactPolicy
     ];
 
     /**
-     * Git environment variables that must be stripped before inspecting a repository
-     * or checkout so caller overrides cannot redirect object resolution or worktrees.
+     * Exact canonical GitHub dist URL prefixes for the approved Packagist + GitHub dist channel.
      *
      * @var list<string>
      */
-    private const STRIPPED_GIT_ENV = [
-        'GIT_DIR',
-        'GIT_WORK_TREE',
-        'GIT_COMMON_DIR',
-        'GIT_INDEX_FILE',
-        'GIT_OBJECT_DIRECTORY',
-        'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-        'GIT_NAMESPACE',
-        'GIT_REPLACE_REF_BASE',
+    public const APPROVED_DIST_URL_PREFIXES = [
+        'https://api.github.com/repos/Maatify-ltd/php-settings/zipball/',
+        'https://github.com/Maatify-ltd/php-settings/archive/',
     ];
 
     /**
-     * Composer environment variables that must be stripped in isolated invocations so
-     * inherited host/global configuration cannot alter resolution or install mode.
+     * Mechanical `A` obligations required to PASS in retained RAV evidence.
      *
      * @var list<string>
      */
-    private const STRIPPED_COMPOSER_ENV = [
-        'COMPOSER',
-        'COMPOSER_AUTH',
-        'COMPOSER_BIN_DIR',
-        'COMPOSER_CACHE_DIR',
-        'COMPOSER_DISABLE_NETWORK',
-        'COMPOSER_HOME',
-        'COMPOSER_MIRROR_PATH_REPOS',
-        'COMPOSER_NO_DEV',
-        'COMPOSER_PREFER_LOWEST',
-        'COMPOSER_PREFER_STABLE',
-        'COMPOSER_ROOT_VERSION',
-        'COMPOSER_VENDOR_DIR',
+    public const MECHANICAL_OBLIGATIONS = [
+        'RP-MANIFEST',
+        'RP-FILES',
+        'RP-DIST',
+        'RP-CL-STRUCT',
+        'RP-ID-TARGET',
+        'RP-INSTALL',
+        'RP-SEC-LIFECYCLE',
     ];
 
     public static function isValidSemverTarget(string $target): bool
@@ -239,6 +226,8 @@ final class ReleaseArtifactPolicy
 
     /**
      * Builds a sanitized environment map for isolated Git/Composer subprocesses.
+     * Strips ALL `GIT_*`, `COMPOSER`, and `COMPOSER_*` overrides (including
+     * `COMPOSER_REPO_PACKAGIST` and any other repository/install-mode overrides).
      *
      * @param array<string, string> $overrides
      * @return array<string, string>
@@ -247,7 +236,11 @@ final class ReleaseArtifactPolicy
     {
         $env = [];
         foreach (getenv() as $key => $value) {
-            if (in_array($key, self::STRIPPED_GIT_ENV, true) || in_array($key, self::STRIPPED_COMPOSER_ENV, true)) {
+            if (
+                $key === 'COMPOSER'
+                || str_starts_with($key, 'COMPOSER_')
+                || str_starts_with($key, 'GIT_')
+            ) {
                 continue;
             }
             $env[$key] = $value;
@@ -264,7 +257,8 @@ final class ReleaseArtifactPolicy
     }
 
     /**
-     * Runs a subprocess without shell interpolation and returns exit code, stdout, and stderr.
+     * Runs a subprocess without shell interpolation and drains stdout and stderr
+     * concurrently via stream_select() so large writes to either pipe never deadlock.
      *
      * @param list<string> $command
      * @param array<string, string> $env
@@ -284,14 +278,65 @@ final class ReleaseArtifactPolicy
         $stdoutPipe = self::pipe($pipes, 1);
         $stderrPipe = self::pipe($pipes, 2);
         if (!is_resource($process) || !is_resource($stdoutPipe) || !is_resource($stderrPipe)) {
+            if (is_resource($stdinPipe)) {
+                fclose($stdinPipe);
+            }
+            if (is_resource($stdoutPipe)) {
+                fclose($stdoutPipe);
+            }
+            if (is_resource($stderrPipe)) {
+                fclose($stderrPipe);
+            }
+            if (is_resource($process)) {
+                proc_close($process);
+            }
             throw new RuntimeException('Failed to start subprocess: ' . implode(' ', $command));
         }
 
         if (is_resource($stdinPipe)) {
             fclose($stdinPipe);
         }
-        $stdout = stream_get_contents($stdoutPipe);
-        $stderr = stream_get_contents($stderrPipe);
+
+        stream_set_blocking($stdoutPipe, false);
+        stream_set_blocking($stderrPipe, false);
+
+        $stdout = '';
+        $stderr = '';
+        $active = [
+            'stdout' => $stdoutPipe,
+            'stderr' => $stderrPipe,
+        ];
+
+        while ($active !== []) {
+            $read = array_values($active);
+            $write = null;
+            $except = null;
+            $selected = @stream_select($read, $write, $except, 1);
+
+            if ($selected === false) {
+                // Interrupted syscall or stream error; drain available bytes and re-check EOF.
+                $read = array_values($active);
+            }
+
+            foreach ($read as $stream) {
+                $chunk = fread($stream, 8192);
+                if (is_string($chunk) && $chunk !== '') {
+                    if ($stream === $stdoutPipe) {
+                        $stdout .= $chunk;
+                    } else {
+                        $stderr .= $chunk;
+                    }
+                }
+                if (feof($stream)) {
+                    if ($stream === $stdoutPipe) {
+                        unset($active['stdout']);
+                    } else {
+                        unset($active['stderr']);
+                    }
+                }
+            }
+        }
+
         fclose($stdoutPipe);
         fclose($stderrPipe);
 
@@ -299,8 +344,8 @@ final class ReleaseArtifactPolicy
 
         return [
             'exit_code' => $exitCode,
-            'stdout' => $stdout === false ? '' : $stdout,
-            'stderr' => $stderr === false ? '' : $stderr,
+            'stdout' => $stdout,
+            'stderr' => $stderr,
         ];
     }
 
