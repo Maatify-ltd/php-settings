@@ -108,9 +108,10 @@ final class ReleaseArtifactVerifier
             );
         }
 
-        $workDir = ReleaseArtifactPolicy::createTempDir('maatify-rav-');
+        $workDir = null;
 
         try {
+            $workDir = ReleaseArtifactPolicy::createTempDir('maatify-rav-');
             $checkoutDir = $workDir . '/checkout';
             $composerHome = $workDir . '/composer-home';
             $composerCache = $workDir . '/composer-cache';
@@ -410,8 +411,20 @@ final class ReleaseArtifactVerifier
             ];
 
             return $this->finalizeReport($report, $evidenceOutPath);
+        } catch (Throwable $e) {
+            return $this->finalizeReport(
+                $this->buildFailureReport(
+                    $target,
+                    $sha,
+                    $treeSha,
+                    ['Unexpected RAV verification exception: ' . $e->getMessage()],
+                ),
+                $evidenceOutPath,
+            );
         } finally {
-            ReleaseArtifactPolicy::removeDirectory($workDir);
+            if ($workDir !== null) {
+                ReleaseArtifactPolicy::removeDirectory($workDir);
+            }
         }
     }
 
@@ -494,27 +507,40 @@ final class ReleaseArtifactVerifier
     public function checkReadmeMechanical(string $content, string $target): array
     {
         $idErrors = [];
+        $targetPresent = $content !== '' && $this->containsExactTargetToken($content, $target);
         if ($content === '') {
             $idErrors[] = 'README.md is empty or missing.';
-        } elseif (!str_contains($content, $target)) {
-            $idErrors[] = sprintf('README.md does not mention exact release target "%s".', $target);
+        } elseif (!$targetPresent) {
+            $idErrors[] = sprintf('README.md does not contain exact release target token "%s".', $target);
         }
 
         $installSection = $this->extractMarkdownSection($content, '## Installation');
         $installErrors = [];
         $expectedCommand = sprintf('composer require %s:%s', ReleaseArtifactPolicy::PACKAGE_NAME, $target);
+        $escapedPkg = preg_quote(ReleaseArtifactPolicy::PACKAGE_NAME, '/');
+        $commandPattern = '/composer\s+require\s+' . $escapedPkg . '(?::([^\s`"\']+))?/';
 
         if ($installSection === null) {
             $installErrors[] = 'README.md is missing the "## Installation" section.';
-        } elseif (!str_contains($installSection, $expectedCommand)) {
-            $installErrors[] = sprintf('README.md "## Installation" section is missing the exact target install command "%s".', $expectedCommand);
+        } else {
+            $exactCommandFound = false;
+            if (preg_match_all($commandPattern, $installSection, $sectionMatches, PREG_SET_ORDER) !== false) {
+                foreach ($sectionMatches as $match) {
+                    if (($match[1] ?? null) === $target) {
+                        $exactCommandFound = true;
+                        break;
+                    }
+                }
+            }
+            if (!$exactCommandFound) {
+                $installErrors[] = sprintf('README.md "## Installation" section is missing the exact target install command "%s".', $expectedCommand);
+            }
         }
 
         // Collect all `composer require maatify/php-settings...` occurrences for review;
         // fail mechanically only on an unqualified bare install command (no `:version`).
         $observedCommands = [];
-        $escapedPkg = preg_quote(ReleaseArtifactPolicy::PACKAGE_NAME, '/');
-        if (preg_match_all('/composer\s+require\s+' . $escapedPkg . '(?::([^\s`"\']+))?/', $content, $cmdMatches, PREG_SET_ORDER) !== false) {
+        if (preg_match_all($commandPattern, $content, $cmdMatches, PREG_SET_ORDER) !== false) {
             foreach ($cmdMatches as $match) {
                 $observedCommands[] = $match[0];
                 $constraint = $match[1] ?? null;
@@ -533,7 +559,7 @@ final class ReleaseArtifactVerifier
                 'ok' => $idErrors === [],
                 'errors' => $idErrors,
                 'details' => [
-                    'target_present' => str_contains($content, $target),
+                    'target_present' => $targetPresent,
                 ],
             ],
             'install' => [
@@ -552,7 +578,7 @@ final class ReleaseArtifactVerifier
      * Mechanical A check for `RP-SEC-LIFECYCLE` in SECURITY.md.
      *
      * Verifies presence of `## Supported versions` and the exact artifact lifecycle target
-     * identity; leaves semantic judgment of support-line wording (including whether an
+     * token; leaves semantic judgment of support-line wording (including whether an
      * existing Stable line or negation is stated) to Lead B review.
      *
      * @return array{ok: bool, errors: list<string>, details: array<string, mixed>}
@@ -566,20 +592,32 @@ final class ReleaseArtifactVerifier
 
         $supportedSection = $this->extractMarkdownSection($content, '## Supported versions')
             ?? $this->extractMarkdownSection($content, '## Supported Versions');
+        $targetPresent = $supportedSection !== null && $this->containsExactTargetToken($supportedSection, $target);
         if ($supportedSection === null) {
             $errors[] = 'SECURITY.md is missing a "## Supported versions" section.';
-        } elseif (!str_contains($supportedSection, $target)) {
-            $errors[] = sprintf('SECURITY.md "## Supported versions" section does not identify the release artifact lifecycle target "%s".', $target);
+        } elseif (!$targetPresent) {
+            $errors[] = sprintf('SECURITY.md "## Supported versions" section does not contain exact release artifact lifecycle target "%s".', $target);
         }
 
         return [
             'ok' => $errors === [],
             'errors' => $errors,
             'details' => [
-                'target_present_in_supported_versions' => $supportedSection !== null && str_contains($supportedSection, $target),
+                'target_present_in_supported_versions' => $targetPresent,
                 'supported_versions_section' => $supportedSection,
             ],
         ];
+    }
+
+    /**
+     * Checks whether $target appears as an exact SemVer token (never matching a prefix
+     * such as `1.0.0-rc.10` or `1.0.0-rc.1.1` when checking for `1.0.0-rc.1`).
+     */
+    private function containsExactTargetToken(string $text, string $target): bool
+    {
+        $pattern = '/(?<![0-9A-Za-z._+-])' . preg_quote($target, '/') . '(?![0-9A-Za-z+-]|\.[0-9A-Za-z-])/';
+
+        return preg_match($pattern, $text) === 1;
     }
 
     /**

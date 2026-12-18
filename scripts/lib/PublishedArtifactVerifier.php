@@ -86,9 +86,10 @@ final class PublishedArtifactVerifier
 
         $expectedFileHashes = $inputCheck['expected_file_hashes'];
         $ravEvidenceSha256 = $inputCheck['rav_evidence_sha256'];
-        $workDir = ReleaseArtifactPolicy::createTempDir('maatify-pav-');
+        $workDir = null;
 
         try {
+            $workDir = ReleaseArtifactPolicy::createTempDir('maatify-pav-');
             $projectDir = $workDir . '/project';
             $composerHome = $workDir . '/composer-home';
             $composerCache = $workDir . '/composer-cache';
@@ -104,23 +105,7 @@ final class PublishedArtifactVerifier
                 'COMPOSER_CACHE_DIR' => $composerCache,
             ]);
 
-            $manifest = [
-                'name' => 'maatify/pav-isolated-consumer',
-                'type' => 'project',
-                'repositories' => [
-                    ['packagist.org' => true],
-                ],
-                'require' => [
-                    ReleaseArtifactPolicy::PACKAGE_NAME => $target,
-                ],
-                'minimum-stability' => 'stable',
-                'prefer-stable' => true,
-                'config' => [
-                    'preferred-install' => 'dist',
-                    'allow-plugins' => false,
-                    'secure-http' => true,
-                ],
-            ];
+            $manifest = $this->buildIsolatedProjectManifest($target);
             $manifestJson = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
             if (file_put_contents($projectDir . '/composer.json', $manifestJson . "\n") === false) {
                 throw new RuntimeException('Unable to write isolated PAV composer.json.');
@@ -132,11 +117,16 @@ final class PublishedArtifactVerifier
             $treeVerification = [];
             $installedPackagePath = null;
 
-            // 1. Verify Composer version and effective isolated configuration before resolution
+            // 1. Verify Composer version, isolated manifest schema, and effective configuration before resolution
             $composerVersionCmd = ($this->commandRunner)(['composer', '--version'], $projectDir, $isolatedEnv);
             $composerVersion = trim($composerVersionCmd['stdout']);
             if ($composerVersionCmd['exit_code'] !== 0 || $composerVersion === '') {
                 $errors[] = 'Unable to determine Composer version in isolated PAV root: ' . trim($composerVersionCmd['stderr']);
+            }
+
+            $validateCmd = ($this->commandRunner)(['composer', 'validate', '--no-check-publish', '--no-interaction'], $projectDir, $isolatedEnv);
+            if ($validateCmd['exit_code'] !== 0) {
+                $errors[] = 'Isolated PAV composer.json failed schema validation: ' . trim($validateCmd['stderr'] . ' ' . $validateCmd['stdout']);
             }
 
             $configListCmd = ($this->commandRunner)(['composer', 'config', '--list', '--no-interaction'], $projectDir, $isolatedEnv);
@@ -232,9 +222,50 @@ final class PublishedArtifactVerifier
                 ),
                 $evidenceOutPath,
             );
+        } catch (Throwable $e) {
+            return $this->finalizeReport(
+                $this->buildReport(
+                    target: $target,
+                    qualifiedSha: $qualifiedSha,
+                    leadAcceptanceRef: $leadAcceptanceRef,
+                    ravEvidenceSha256: $ravEvidenceSha256,
+                    pass: false,
+                    errors: ['Unexpected PAV verification exception: ' . $e->getMessage()],
+                ),
+                $evidenceOutPath,
+            );
         } finally {
-            ReleaseArtifactPolicy::removeDirectory($workDir);
+            if ($workDir !== null) {
+                ReleaseArtifactPolicy::removeDirectory($workDir);
+            }
         }
+    }
+
+    /**
+     * Builds the Composer manifest for the isolated external PAV project root.
+     * Uses default public Packagist (omitting custom repositories) inside an isolated
+     * COMPOSER_HOME/COMPOSER_CACHE_DIR with stripped COMPOSER* overrides.
+     *
+     * @return array<string, mixed>
+     */
+    public function buildIsolatedProjectManifest(string $target): array
+    {
+        return [
+            'name' => 'maatify/pav-isolated-consumer',
+            'description' => 'Isolated external Composer root for Published Artifact Verification.',
+            'type' => 'project',
+            'license' => 'proprietary',
+            'require' => [
+                ReleaseArtifactPolicy::PACKAGE_NAME => $target,
+            ],
+            'minimum-stability' => 'stable',
+            'prefer-stable' => true,
+            'config' => [
+                'preferred-install' => 'dist',
+                'allow-plugins' => false,
+                'secure-http' => true,
+            ],
+        ];
     }
 
     /**
@@ -272,13 +303,15 @@ final class PublishedArtifactVerifier
             return ['ok' => false, 'errors' => $errors, 'rav_evidence_sha256' => null, 'expected_file_hashes' => []];
         }
 
-        $actualRavSha256 = hash_file('sha256', $ravEvidencePath);
-        if (!is_string($actualRavSha256)) {
-            $errors[] = sprintf('Unable to hash retained RAV evidence file: %s', $ravEvidencePath);
+        // Single atomic read: hash and decode the EXACT same in-memory bytes (no TOCTOU window).
+        $raw = @file_get_contents($ravEvidencePath);
+        if (!is_string($raw)) {
+            $errors[] = sprintf('Unable to read retained RAV evidence file: %s', $ravEvidencePath);
 
             return ['ok' => false, 'errors' => $errors, 'rav_evidence_sha256' => null, 'expected_file_hashes' => []];
         }
 
+        $actualRavSha256 = hash('sha256', $raw);
         if (preg_match('/^[0-9a-f]{64}$/', $leadAcceptanceRavSha256) === 1 && $actualRavSha256 !== $leadAcceptanceRavSha256) {
             $errors[] = sprintf(
                 'Retained RAV evidence SHA-256 (%s) does not match --lead-acceptance-rav-sha256 (%s).',
@@ -287,8 +320,7 @@ final class PublishedArtifactVerifier
             );
         }
 
-        $raw = @file_get_contents($ravEvidencePath);
-        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+        $decoded = json_decode($raw, true);
         if (!is_array($decoded)) {
             $errors[] = sprintf('Retained RAV evidence file is not valid JSON: %s', $ravEvidencePath);
 
@@ -431,22 +463,26 @@ final class PublishedArtifactVerifier
     public function evaluateEffectiveConfig(string $configListOutput): array
     {
         $errors = [];
+        $normalized = str_replace("\r\n", "\n", $configListOutput);
 
-        if (preg_match('/^\[preferred-install\]\s+dist\b/m', $configListOutput) !== 1) {
-            $errors[] = 'Effective Composer configuration does not set preferred-install to dist.';
+        if (preg_match('/^\[preferred-install\]\s+dist$/m', $normalized) !== 1) {
+            $errors[] = 'Effective Composer configuration does not set preferred-install exactly to dist.';
         }
-        if (preg_match('/^\[secure-http\]\s+true\b/m', $configListOutput) !== 1) {
+        if (preg_match('/^\[secure-http\]\s+true$/m', $normalized) !== 1) {
             $errors[] = 'Effective Composer configuration does not keep secure-http enabled (true).';
         }
-        if (preg_match('/^\[repositories\.packagist\.org\.url\]\s+https:\/\/repo\.packagist\.org\b/m', $configListOutput) !== 1) {
-            $errors[] = 'Effective Composer configuration does not resolve packagist.org from https://repo.packagist.org.';
+        if (preg_match('/^\[repositories\.packagist\.org\.type\]\s+composer$/m', $normalized) !== 1) {
+            $errors[] = 'Effective Composer configuration does not define packagist.org as a composer repository.';
+        }
+        if (preg_match('/^\[repositories\.packagist\.org\.url\]\s+https:\/\/repo\.packagist\.org$/m', $normalized) !== 1) {
+            $errors[] = 'Effective Composer configuration does not resolve packagist.org strictly from https://repo.packagist.org.';
         }
 
         // Reject any non-packagist repository overrides in effective config
-        if (preg_match_all('/^\[repositories\.([^\].]+)\./m', $configListOutput, $repoMatches) !== false) {
-            foreach (array_unique($repoMatches[1]) as $repoKey) {
-                if ($repoKey !== 'packagist') {
-                    $errors[] = sprintf('Unexpected non-Packagist repository "%s" detected in effective Composer configuration.', $repoKey);
+        if (preg_match_all('/^\[repositories\.([^\]]+)\]/m', $normalized, $repoMatches) !== false) {
+            foreach (array_unique($repoMatches[1]) as $repoEntry) {
+                if (!str_starts_with($repoEntry, 'packagist.org.')) {
+                    $errors[] = sprintf('Unexpected non-Packagist repository config "[repositories.%s]" detected.', $repoEntry);
                 }
             }
         }
@@ -640,10 +676,13 @@ final class PublishedArtifactVerifier
             }
             if (
                 is_string($channelDetails['source_reference'] ?? null)
-                && $sourceRef !== null
-                && $channelDetails['source_reference'] !== $sourceRef
+                && $channelDetails['source_reference'] !== ''
             ) {
-                $errors[] = 'Installed source.reference does not match pre-install channel metadata.';
+                if ($sourceRef === null || $sourceRef === '') {
+                    $errors[] = 'Installed package metadata omitted source.reference that was exposed in pre-install channel metadata.';
+                } elseif ($channelDetails['source_reference'] !== $sourceRef) {
+                    $errors[] = 'Installed source.reference does not match pre-install channel metadata.';
+                }
             }
         }
 

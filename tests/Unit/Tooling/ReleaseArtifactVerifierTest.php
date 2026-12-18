@@ -257,9 +257,40 @@ final class ReleaseArtifactVerifierTest extends TestCase
         self::assertTrue($verifier->checkChangelogStructure("# Changelog\n\n## [Unreleased]\n\n## [1.0.0-rc.1]\n", '1.0.0-rc.1')['ok']);
     }
 
+    public function testSymlinkThrowableInCandidateOverwritesStalePassEvidenceFile(): void
+    {
+        $fixture = $this->createSyntheticCandidateRepo(addSymlink: true);
+
+        try {
+            $evidencePath = $fixture['work'] . '/rav-evidence.json';
+            file_put_contents($evidencePath, json_encode(['mechanical_status' => 'PASS'], JSON_THROW_ON_ERROR));
+
+            $verifier = new ReleaseArtifactVerifier();
+            $report = $verifier->verify($fixture['repo'], '1.0.0-rc.1', $fixture['sha'], $evidencePath);
+
+            self::assertSame('FAIL', $report['mechanical_status']);
+            self::assertTrue($report['evidence_written']);
+            self::assertStringContainsString('Unexpected symlink', self::errorsAsText($report));
+
+            $written = json_decode((string) file_get_contents($evidencePath), true);
+            self::assertIsArray($written);
+            self::assertSame('FAIL', $written['mechanical_status'], 'Throwable path must overwrite stale PASS evidence.');
+        } finally {
+            ReleaseArtifactPolicy::removeDirectory($fixture['work']);
+        }
+    }
+
     public function testReadmeMechanicalRequiresExactCommandAndAllowsPermittedHistoricalCommandForLeadReview(): void
     {
         $verifier = new ReleaseArtifactVerifier();
+
+        // Negative F8-R2-04: .10 prefix must NOT satisfy target .1 in RP-ID-TARGET or RP-INSTALL
+        $prefixMismatch = $verifier->checkReadmeMechanical(
+            "Target 1.0.0-rc.10\n\n## Installation\n\n```bash\ncomposer require maatify/php-settings:1.0.0-rc.10\n```\n",
+            '1.0.0-rc.1',
+        );
+        self::assertFalse($prefixMismatch['id_target']['ok']);
+        self::assertFalse($prefixMismatch['install']['ok']);
 
         // Negative: unqualified generic install command
         $generic = $verifier->checkReadmeMechanical(
@@ -287,6 +318,13 @@ final class ReleaseArtifactVerifierTest extends TestCase
     public function testSecurityMechanicalChecksTargetPresenceAndLeavesSemanticSupportJudgmentToLead(): void
     {
         $verifier = new ReleaseArtifactVerifier();
+
+        // Negative F8-R2-04: .10 prefix must NOT satisfy target .1
+        $prefixMismatch = $verifier->checkSecurityMechanical(
+            "# Security Policy\n\n## Supported versions\n\nRelease artifact lifecycle: 1.0.0-rc.10. No supported Stable release line.\n",
+            '1.0.0-rc.1',
+        );
+        self::assertFalse($prefixMismatch['ok']);
 
         // Negative: missing target identity in Supported versions
         $missingTarget = $verifier->checkSecurityMechanical(
@@ -321,6 +359,7 @@ final class ReleaseArtifactVerifierTest extends TestCase
         string $extraGitattributes = '',
         string $readmeExtra = '',
         array $extraFiles = [],
+        bool $addSymlink = false,
     ): array {
         $work = ReleaseArtifactPolicy::createTempDir('maatify-rav-test-');
         $repo = $work . '/repo';
@@ -384,6 +423,10 @@ final class ReleaseArtifactVerifierTest extends TestCase
                 mkdir(dirname($target), 0700, true);
             }
             file_put_contents($target, $content);
+        }
+
+        if ($addSymlink) {
+            symlink('README.md', $repo . '/bad-link');
         }
 
         $env = ReleaseArtifactPolicy::cleanEnvironment([
