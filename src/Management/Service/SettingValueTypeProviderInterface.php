@@ -42,10 +42,12 @@ interface SettingValueTypeProviderInterface
      * on the connection, no reentrant repository calls, no transaction control, and no external
      * side effects.
      *
-     * Throwing {@see \Maatify\Settings\Exception\SettingsInvalidArgumentException} keeps validation
-     * refusals under {@see \Maatify\Settings\Exception\SettingsExceptionInterface}; any other
-     * throwable raised by a custom provider propagates unchanged without wrapping and does not
-     * implement that marker.
+     * Any throwable raised by a custom provider propagates unchanged without wrapping, and whether
+     * it implements {@see \Maatify\Settings\Exception\SettingsExceptionInterface} depends on its
+     * actual class rather than its origin: throwing
+     * {@see \Maatify\Settings\Exception\SettingsInvalidArgumentException} (recommended for
+     * validation refusals) or another package exception implements that marker, whereas an
+     * independent throwable (such as `\RuntimeException`) does not.
      *
      * @throws \Maatify\Settings\Exception\SettingsInvalidArgumentException when the type is not supported or the value violates its rules
      */

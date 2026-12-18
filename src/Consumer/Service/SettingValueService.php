@@ -92,10 +92,11 @@ final class SettingValueService
     /**
      * Returns the stored string value, or `$default` when no setting has that key.
      *
-     * Catches only {@see SettingsNotFoundException} (raised when the repository reports absence by
-     * returning `null`). Any other failure from the configured repository propagates unchanged;
-     * custom repositories are responsible for not translating storage or driver failures into
-     * absence.
+     * Catches any {@see SettingsNotFoundException} reaching this call — whether raised by
+     * {@see self::getValue()} when `findByKey()` returns `null` or thrown directly by a custom
+     * repository — without inspecting its origin. Any other failure from the configured repository
+     * propagates unchanged without wrapping; custom repositories are responsible for not
+     * translating storage or driver failures into `null` or {@see SettingsNotFoundException}.
      */
     public function getOrDefault(string $settingKey, string $default): string
     {
@@ -110,9 +111,10 @@ final class SettingValueService
      * Returns the stored value as a boolean (see {@see self::getBool()}), or `$default` when no setting
      * has that key.
      *
-     * Catches only {@see SettingsNotFoundException}; any other failure from the configured
-     * repository propagates unchanged, and custom repositories must not translate failures into
-     * absence.
+     * Catches any {@see SettingsNotFoundException} (from `null` absence or thrown directly by a
+     * custom repository); any other failure from the configured repository propagates unchanged
+     * without wrapping, and custom repositories must not translate failures into `null` or
+     * {@see SettingsNotFoundException}.
      */
     public function getOrDefaultBool(string $settingKey, bool $default): bool
     {
@@ -127,9 +129,10 @@ final class SettingValueService
      * Returns the stored value cast to an integer (see {@see self::getInt()}), or `$default` when no
      * setting has that key.
      *
-     * Catches only {@see SettingsNotFoundException}; any other failure from the configured
-     * repository propagates unchanged, and custom repositories must not translate failures into
-     * absence.
+     * Catches any {@see SettingsNotFoundException} (from `null` absence or thrown directly by a
+     * custom repository); any other failure from the configured repository propagates unchanged
+     * without wrapping, and custom repositories must not translate failures into `null` or
+     * {@see SettingsNotFoundException}.
      */
     public function getOrDefaultInt(string $settingKey, int $default): int
     {

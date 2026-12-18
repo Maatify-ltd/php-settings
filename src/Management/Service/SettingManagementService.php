@@ -80,9 +80,10 @@ final class SettingManagementService
      * `$commandRepo->updateValue()` sequence is preserved.
      *
      * Failures from the configured repositories and from `$typeProvider->validate()` propagate
-     * unchanged without wrapping: a custom provider throwing {@see SettingsInvalidArgumentException}
-     * still implements {@see \Maatify\Settings\Exception\SettingsExceptionInterface}, whereas an
-     * independent custom throwable does not.
+     * unchanged without wrapping; whether a custom provider throwable implements
+     * {@see \Maatify\Settings\Exception\SettingsExceptionInterface} depends on its actual class
+     * (for example {@see SettingsInvalidArgumentException} or another package exception implements
+     * it, whereas an independent throwable such as `\RuntimeException` does not).
      *
      * @throws SettingsNotFoundException         when the key does not exist (including when a custom non-guarded repository sees the row disappear between check and write)
      * @throws SettingsInvalidArgumentException  when the setting is not editable, or the value violates the rules of its declared type (or the type is unknown to the provider)
