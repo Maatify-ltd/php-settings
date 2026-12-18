@@ -172,6 +172,32 @@ final class PdoSettingQueryRepositoryTest extends MariaDbTestCase
         self::assertSame('MyApp', $result['app_name']);
     }
 
+    public function testNumericStringKeysFollowNativePhpArrayKeySemanticsInListAsKeyValueWhileFindByKeyPreservesStrings(): void
+    {
+        $this->seed('1', 'canonical-one', 'string', true, 'Canonical integer string key');
+        $this->seed('01', 'leading-zero-one', 'string', true, 'Non-canonical numeric string key');
+
+        $map = $this->repository->listAsKeyValue();
+        $keys = array_keys($map);
+
+        self::assertTrue(in_array(1, $keys, true), 'Canonical integer string key "1" becomes int key 1 in PHP arrays.');
+        self::assertFalse(in_array('1', $keys, true));
+        self::assertTrue(in_array('01', $keys, true), 'Non-canonical numeric string key "01" remains string key "01".');
+        self::assertSame('canonical-one', $map[1]);
+        self::assertSame('leading-zero-one', $map['01']);
+
+        $one = $this->repository->findByKey('1');
+        $zeroOne = $this->repository->findByKey('01');
+
+        self::assertInstanceOf(SettingDTO::class, $one);
+        self::assertSame('1', $one->settingKey);
+        self::assertSame('canonical-one', $one->settingValue);
+
+        self::assertInstanceOf(SettingDTO::class, $zeroOne);
+        self::assertSame('01', $zeroOne->settingKey);
+        self::assertSame('leading-zero-one', $zeroOne->settingValue);
+    }
+
     public function testEmptyTableReturnsEmptyKeyValueMapAndNullOnFindByKey(): void
     {
         $this->pdo->exec('DELETE FROM `maa_settings_settings`');

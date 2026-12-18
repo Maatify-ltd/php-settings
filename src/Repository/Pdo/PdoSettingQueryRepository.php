@@ -196,12 +196,17 @@ final class PdoSettingQueryRepository implements SettingQueryRepositoryInterface
     }
 
     /**
-     * Returns every setting as a `setting_key => setting_value` map in storage order (unspecified
-     * beyond that).
+     * Returns every setting as a `setting_key => setting_value` map without an `ORDER BY` clause
+     * (entry order is unspecified).
      *
-     * Returns `[]` only after a successful read with zero rows; any malformed row fails closed.
+     * Entries are assigned into a native PHP array (`$result[$key] = $value`), so canonical integer
+     * string keys (such as `'1'`) become `int` array keys under PHP array semantics while
+     * non-canonical numeric strings (such as `'01'`) remain `string` keys.
      *
-     * @return array<string, string>
+     * Returns `[]` only after a successful read with zero rows; only `setting_key` and
+     * `setting_value` are read and hydrated fail-closed (unread columns are not validated).
+     *
+     * @return array<int|string, string>
      *
      * @throws SettingsStorageException when `PDO::ERRMODE_EXCEPTION` is not active, the statement fails without throwing, or a stored row is malformed
      * @throws \PDOException            when the database driver throws
@@ -245,6 +250,13 @@ final class PdoSettingQueryRepository implements SettingQueryRepositoryInterface
         }
     }
 
+    /**
+     * Requires exact SQLSTATE `'00000'` after direct statement fetches so a non-throwing driver
+     * failure raises {@see SettingsStorageException} instead of being mistaken for a missing row
+     * or an empty table.
+     *
+     * @throws SettingsStorageException when the statement did not complete with SQLSTATE `'00000'`
+     */
     private function assertStatementSucceeded(PDOStatement $stmt, string $operation, string $stage): void
     {
         if ($stmt->errorCode() !== '00000') {

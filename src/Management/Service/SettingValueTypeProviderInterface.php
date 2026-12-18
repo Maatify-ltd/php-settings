@@ -36,6 +36,17 @@ interface SettingValueTypeProviderInterface
     /**
      * Checks a value against the rules of its type and returns normally when it is acceptable.
      *
+     * When invoked by {@see SettingManagementService::updateValue()} through a guarded command
+     * repository (such as {@see \Maatify\Settings\Repository\Pdo\PdoSettingCommandRepository}),
+     * this method runs inside an active locking transaction scope and must be pure: no I/O or SQL
+     * on the connection, no reentrant repository calls, no transaction control, and no external
+     * side effects.
+     *
+     * Throwing {@see \Maatify\Settings\Exception\SettingsInvalidArgumentException} keeps validation
+     * refusals under {@see \Maatify\Settings\Exception\SettingsExceptionInterface}; any other
+     * throwable raised by a custom provider propagates unchanged without wrapping and does not
+     * implement that marker.
+     *
      * @throws \Maatify\Settings\Exception\SettingsInvalidArgumentException when the type is not supported or the value violates its rules
      */
     public function validate(string $value, string $type): void;

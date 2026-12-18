@@ -74,6 +74,8 @@ if (! $settlement instanceof TransactionAttemptSettlementDTO || $settlement->hos
 }
 ```
 
+Inspect `$commands->lastSettlement()` on **both** normal return and the throw path (for example in `catch`/`finally`) before issuing any further SQL on `$pdo`: catching a domain or driver exception alone is never clearance, and `null` or `MatchedMutationDispositionEnum::NoAccess` is never clearance to assume connection health. See [Connection prerequisites, ownership, and settlement](SETTINGS_PACKAGE_REFERENCE.md#connection-prerequisites-ownership-and-settlement) and the [Write failure table](SETTINGS_PACKAGE_REFERENCE.md#write-failure-table) for the canonical host-action rules.
+
 See the [Usage Guide](docs/guides/USAGE_GUIDE.md) for the walkthroughs and the [examples](examples/) for runnable code.
 
 ## Public Runtime API
@@ -102,7 +104,7 @@ The complete inventory and the stable behavioral contract are in the [Package Re
 
 ## Exception and Error Propagation
 
-The package raises `SettingsNotFoundException` (HTTP 404 semantics), `SettingsInvalidArgumentException` (400 semantics, including pagination `$page < 1` or `$perPage < 1`), and `SettingsStorageException` (500 system semantics with settings-owned `SettingsStorageErrorCodeEnum` codes for non-`PDO::ERRMODE_EXCEPTION` connections, non-strict SQL mode, schema-resolution or reentrant-write failures, non-throwing statement/cursor or write-guard failures, and malformed stored rows), all implementing `SettingsExceptionInterface`. Database driver failures surface as `PDOException` unchanged, and failures owned by `maatify/php-persistence` (`PaginationExecutionException`, `InvalidTransactionConfigurationException`, `MatchedMutationExecutionException`, `TransactionExecutionException`) propagate unchanged; storage failures never fall back to `getOrDefault*` defaults.
+The package raises `SettingsNotFoundException` (HTTP 404 semantics), `SettingsInvalidArgumentException` (400 semantics, including pagination `$page < 1` or `$perPage < 1`), and `SettingsStorageException` (500 system semantics with settings-owned `SettingsStorageErrorCodeEnum` codes for non-`PDO::ERRMODE_EXCEPTION` connections, non-strict SQL mode, schema-resolution or reentrant-write failures, non-throwing statement/cursor or write-guard failures, and malformed stored rows), all implementing `SettingsExceptionInterface`. Custom `SettingValueTypeProviderInterface` throwables propagate unchanged without wrapping (implementing `SettingsExceptionInterface` only when the thrown object itself does, such as `SettingsInvalidArgumentException`, and not otherwise). Database driver failures surface as `PDOException` unchanged, and failures owned by `maatify/php-persistence` (`PaginationExecutionException`, `InvalidTransactionConfigurationException`, `MatchedMutationExecutionException`, `TransactionExecutionException`) propagate unchanged; storage failures never fall back to `getOrDefault*` defaults.
 
 ## Security and Trust Boundaries
 

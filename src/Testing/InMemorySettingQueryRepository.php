@@ -12,8 +12,10 @@ use Maatify\Settings\Repository\SettingQueryRepositoryInterface;
 /**
  * In-memory {@see SettingQueryRepositoryInterface} for consumer tests.
  *
- * Supports global search on the key and pagination; column filters are not
- * supported and are rejected explicitly instead of being silently ignored.
+ * Accepts string-keyed test data (`array<string, string>`) and is not a general runtime substitute
+ * for {@see \Maatify\Settings\Repository\Pdo\PdoSettingQueryRepository}. Supports global search on
+ * the key and pagination; column filters are not supported and are rejected explicitly instead of
+ * being silently ignored.
  */
 final class InMemorySettingQueryRepository implements SettingQueryRepositoryInterface
 {
@@ -82,7 +84,13 @@ final class InMemorySettingQueryRepository implements SettingQueryRepositoryInte
     }
 
     /**
-     * Returns the given settings unchanged.
+     * Returns the given string-keyed test settings unchanged.
+     *
+     * Because this test double accepts `array<string, string>` input, PHP array key semantics apply
+     * to the supplied array as constructed by the caller; keys outside the declared input contract
+     * are not promised.
+     *
+     * @return array<int|string, string>
      */
     public function listAsKeyValue(): array
     {

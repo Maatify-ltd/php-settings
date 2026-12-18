@@ -18,7 +18,20 @@ final readonly class PdoSettingRowHydrator
     private const MAX_UINT32 = 4294967295;
     private const MAX_UINT32_STRING = '4294967295';
 
-    /** @param array<mixed, mixed> $row */
+    /**
+     * Hydrates a full detail row into {@see SettingDTO} fail-closed.
+     *
+     * Requires all eight schema columns (`id`, `setting_key`, `setting_value`, `value_type`,
+     * `is_admin_editable`, `admin_note`, `created_at`, `updated_at`) to be present with exact
+     * supported representations: `id` as an `INT UNSIGNED` (`0..4294967295`) integer or pure
+     * decimal string, `is_admin_editable` as exact `0`/`1`/`'0'`/`'1'`, `admin_note` as a present
+     * `string|null`, and all other columns as exact strings (timestamps are preserved as stored
+     * without parsing or normalizing). No unproved casting or default fabrication is performed.
+     *
+     * @param array<mixed, mixed> $row
+     *
+     * @throws SettingsStorageException when any required column is missing or has an invalid representation
+     */
     public function hydrateDetail(array $row): SettingDTO
     {
         return new SettingDTO(
@@ -33,7 +46,17 @@ final readonly class PdoSettingRowHydrator
         );
     }
 
-    /** @param array<mixed, mixed> $row */
+    /**
+     * Hydrates a list-item row into {@see SettingListItemDTO} fail-closed.
+     *
+     * Requires the seven list columns (`id`, `setting_key`, `setting_value`, `value_type`,
+     * `is_admin_editable`, `admin_note`, `updated_at`) with the same strict representation rules
+     * as {@see self::hydrateDetail()}; `created_at` is not inspected.
+     *
+     * @param array<mixed, mixed> $row
+     *
+     * @throws SettingsStorageException when any required column is missing or has an invalid representation
+     */
     public function hydrateListItem(array $row): SettingListItemDTO
     {
         return new SettingListItemDTO(
@@ -48,8 +71,15 @@ final readonly class PdoSettingRowHydrator
     }
 
     /**
+     * Hydrates a key-value map row into a `[setting_key, setting_value]` tuple fail-closed.
+     *
+     * Validates only `setting_key` and `setting_value` as present exact strings; unread columns
+     * from the settings table are not inspected.
+     *
      * @param array<mixed, mixed> $row
      * @return array{0: string, 1: string}
+     *
+     * @throws SettingsStorageException when `setting_key` or `setting_value` is missing or not a string
      */
     public function hydrateKeyValueEntry(array $row): array
     {
@@ -59,7 +89,17 @@ final readonly class PdoSettingRowHydrator
         ];
     }
 
-    /** @param array<mixed, mixed> $row */
+    /**
+     * Requires `$column` to exist and represent an `INT UNSIGNED` value in `0..4294967295`.
+     *
+     * Accepts an `int` in range or a pure ASCII digit string (`/[0-9]+/`) whose unsigned decimal
+     * value fits in 32 bits (rejecting signs, whitespace, floats, non-digits, and overflow without
+     * coercing).
+     *
+     * @param array<mixed, mixed> $row
+     *
+     * @throws SettingsStorageException when missing, non-decimal, or out of `INT UNSIGNED` range
+     */
     private function requireUnsignedInt32(array $row, string $column): int
     {
         if (! array_key_exists($column, $row)) {
@@ -95,7 +135,13 @@ final readonly class PdoSettingRowHydrator
         throw SettingsStorageException::malformedRow($column, 'must be an INT UNSIGNED integer or decimal string');
     }
 
-    /** @param array<mixed, mixed> $row */
+    /**
+     * Requires `$column` to exist and hold an exact `string` (no scalar-to-string coercion).
+     *
+     * @param array<mixed, mixed> $row
+     *
+     * @throws SettingsStorageException when missing or not a string
+     */
     private function requireString(array $row, string $column): string
     {
         if (! array_key_exists($column, $row)) {
@@ -109,7 +155,14 @@ final readonly class PdoSettingRowHydrator
         return $row[$column];
     }
 
-    /** @param array<mixed, mixed> $row */
+    /**
+     * Requires `$column` to be present in `$row` (`array_key_exists`) and hold either `string` or
+     * `null`; an omitted key is rejected rather than treated as `null`.
+     *
+     * @param array<mixed, mixed> $row
+     *
+     * @throws SettingsStorageException when the key is missing or holds a non-string non-null value
+     */
     private function requireNullableString(array $row, string $column): ?string
     {
         if (! array_key_exists($column, $row)) {
@@ -123,7 +176,14 @@ final readonly class PdoSettingRowHydrator
         return $row[$column];
     }
 
-    /** @param array<mixed, mixed> $row */
+    /**
+     * Requires `$column` to exist and hold an exact `TINYINT(1)` boolean flag: `0`, `1`, `'0'`, or
+     * `'1'` (no truthy/falsy coercion or normalization).
+     *
+     * @param array<mixed, mixed> $row
+     *
+     * @throws SettingsStorageException when missing or outside `{0, 1, '0', '1'}`
+     */
     private function requireTinyIntBool(array $row, string $column): bool
     {
         if (! array_key_exists($column, $row)) {
