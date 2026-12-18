@@ -176,22 +176,25 @@ final class ConsumerDocumentationTest extends TestCase
 
         self::assertStringNotContainsString('Status-Development-', $readme, 'An RC artifact must not retain an undated Development status badge.');
         self::assertStringNotContainsString('for-the-badge', $readme, 'The README default badge style is the small Shields style.');
-        self::assertStringNotContainsString('packagist.org', strtolower($readme), 'An unpublished package has no Packagist surface.');
-        self::assertStringNotContainsString('img.shields.io/packagist', $readme);
+        self::assertStringNotContainsString('img.shields.io/packagist', $readme, 'No Packagist dynamic badges before SemVer publication.');
         self::assertDoesNotMatchRegularExpression('/Status-(Stable|Release%20Candidate|Pre-Release)/', $readme);
     }
 
-    public function testReadmeReconcilesExactInstallTargetWithoutClaimingPublication(): void
+    public function testReadmeReconcilesExactInstallTargetAndTimeScopedDevAvailabilityWithoutClaimingPublication(): void
     {
         $readme = self::read('README.md');
 
-        self::assertStringContainsString('Publication State at qualification:** `unpublished`', $readme);
+        self::assertStringContainsString('Publication State at qualification:** `1.0.0-rc.1` is `unpublished`', $readme);
+        self::assertStringContainsString('Development availability at qualification:**', $readme);
+        self::assertStringContainsString('`dev-main`', $readme);
+        self::assertStringContainsString('not a SemVer publication', $readme);
+        self::assertStringNotContainsString('not published to Packagist yet', $readme, 'Avoid blanket denial of Packagist dev-main listing.');
         self::assertStringContainsString('composer require maatify/php-settings:1.0.0-rc.1', $readme, 'RP-INSTALL: exact release target install command must be shown.');
         self::assertStringContainsString('only after `1.0.0-rc.1` is externally published', $readme, 'RP-INSTALL: command must be explicitly gated on post-publication availability.');
         self::assertDoesNotMatchRegularExpression(
             '/composer\s+require\s+maatify\/php-settings(?!:1\.0\.0-rc\.1\b)/',
             $readme,
-            'No unqualified or wrong-target install command may appear.',
+            'No unqualified, dev-main, or wrong-target install command may appear.',
         );
     }
 
@@ -353,13 +356,23 @@ final class ConsumerDocumentationTest extends TestCase
         }
     }
 
-    public function testPackageReferenceStatesTheRealPublicationStatus(): void
+    public function testPackageReferenceAndUsageGuideDistinguishDevAvailabilityFromUnpublishedSemVerTarget(): void
     {
         $reference = self::read('SETTINGS_PACKAGE_REFERENCE.md');
 
-        self::assertMatchesRegularExpression('/not (yet )?published/i', $reference);
         self::assertStringContainsString('1.0.0-rc.1', $reference);
+        self::assertStringContainsString('Publication State at qualification: `1.0.0-rc.1` is `unpublished`', $reference);
+        self::assertStringContainsString('`dev-main`', $reference);
+        self::assertStringNotContainsString('no version is externally resolvable yet', $reference, 'Must not deny Packagist dev-main development availability.');
+        self::assertStringNotContainsString('The package is in development and is not published.', $reference);
         self::assertStringNotContainsString('$container->get', $reference, 'The package ships no container; examples must not assume one.');
+
+        $guide = self::read('docs/guides/USAGE_GUIDE.md');
+
+        self::assertStringContainsString('1.0.0-rc.1', $guide);
+        self::assertStringContainsString('Publication State at qualification: `1.0.0-rc.1` is `unpublished`', $guide);
+        self::assertStringContainsString('`dev-main`', $guide);
+        self::assertStringNotContainsString('The package is in development and is not published yet', $guide);
     }
 
     /** @return list<string> absolute paths of the root examples */
