@@ -4,7 +4,7 @@ The canonical reference for the stable public, runtime and behavioral contract o
 
 ## Publication status
 
-This artifact describes the release candidate `1.0.0-rc.1` (intended for `1.0.0`). Publication State at qualification: `1.0.0-rc.1` is `unpublished` — no SemVer release (`1.0.0-rc.1` or Stable) is externally resolvable or installable yet, and no Stable support line is established. At qualification, Packagist exposes only the `dev-main` development branch reference, which is development availability rather than a published SemVer release. After a SemVer release is published, the live default-branch reference reports the verified status of the exact version it names.
+`maatify/php-settings` `1.0.0-rc.1` is published on [Packagist](https://packagist.org/packages/maatify/php-settings) as a Release Candidate (pre-release of the intended `1.0.0`; [GitHub Release](https://github.com/Maatify-ltd/php-settings/releases/tag/v1.0.0-rc.1)). No Stable release is published yet, and no Stable support line is established.
 
 ## Source topology
 

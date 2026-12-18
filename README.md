@@ -8,9 +8,9 @@
   <img alt="Maatify.dev" src="https://www.maatify.dev/company-profile/maatify_logo_dark.svg">
 </picture>
 
-[![Status](https://img.shields.io/badge/Status-RC%20Artifact%20(Unpublished%20at%20Qualification)-blue)](CHANGELOG.md) [![Target](https://img.shields.io/badge/Target-1.0.0--rc.1-blue)](CHANGELOG.md) [![PHP](https://img.shields.io/badge/PHP-%5E8.4-8892BF)](composer.json) [![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE) [![PHPStan Level Max](https://img.shields.io/badge/PHPStan-Level%20Max-brightgreen)](phpstan.neon)
+[![Status](https://img.shields.io/badge/Status-Release%20Candidate-blue)](CHANGELOG.md) [![Version](https://img.shields.io/badge/Version-1.0.0--rc.1-blue)](https://github.com/Maatify-ltd/php-settings/releases/tag/v1.0.0-rc.1) [![PHP](https://img.shields.io/badge/PHP-%5E8.4-8892BF)](composer.json) [![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE) [![PHPStan Level Max](https://img.shields.io/badge/PHPStan-Level%20Max-brightgreen)](phpstan.neon)
 
-[![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)
+[![Packagist](https://img.shields.io/badge/Registry-Packagist-F28D1A)](https://packagist.org/packages/maatify/php-settings) [![Monthly Downloads](https://img.shields.io/packagist/dm/maatify/php-settings?label=Monthly%20Downloads)](https://packagist.org/packages/maatify/php-settings) [![Total Downloads](https://img.shields.io/packagist/dt/maatify/php-settings?label=Total%20Downloads)](https://packagist.org/packages/maatify/php-settings) [![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)
 
 [![Usage Guide](https://img.shields.io/badge/Docs-Usage%20Guide-informational)](docs/guides/USAGE_GUIDE.md) [![Examples](https://img.shields.io/badge/Docs-Examples-informational)](examples/) [![Package Reference](https://img.shields.io/badge/Docs-Package%20Reference-informational)](SETTINGS_PACKAGE_REFERENCE.md) [![Changelog](https://img.shields.io/badge/Docs-Changelog-informational)](CHANGELOG.md) [![Security Policy](https://img.shields.io/badge/Docs-Security%20Policy-informational)](SECURITY.md) [![Contributing Guide](https://img.shields.io/badge/Docs-Contributing%20Guide-informational)](CONTRIBUTING.md)
 
@@ -36,17 +36,13 @@ Framework-agnostic PHP library for typed application runtime settings on MySQL/M
 
 ## Installation
 
-- **Release artifact identity:** `maatify/php-settings` `1.0.0-rc.1` (Release Candidate of the intended `1.0.0`).
-- **Publication State at qualification:** `1.0.0-rc.1` is `unpublished` — no SemVer release (`1.0.0-rc.1` or any Stable release) is externally resolvable or installable from Packagist yet, and no Stable support line is established.
-- **Development availability at qualification:** Packagist exposes only the `dev-main` development branch reference of `maatify/php-settings`; development branch availability is not a SemVer publication and does not establish Release Candidate or Stable support.
+`maatify/php-settings` `1.0.0-rc.1` is published as a **Release Candidate** (pre-release of the intended `1.0.0`) on [Packagist](https://packagist.org/packages/maatify/php-settings) (see the [GitHub Release](https://github.com/Maatify-ltd/php-settings/releases/tag/v1.0.0-rc.1)). No Stable release is published yet, and a Release Candidate does not establish a Stable support line.
 
-Once `1.0.0-rc.1` is externally published through the approved Composer distribution channel (Packagist with GitHub `dist`), install that exact target with:
+Install this exact Release Candidate with:
 
 ```bash
 composer require maatify/php-settings:1.0.0-rc.1
 ```
-
-This command resolves through Packagist **only after `1.0.0-rc.1` is externally published**. Until then, `1.0.0-rc.1` will not resolve from Packagist.
 
 Install the schema once into your database. The package ships no seed rows: your application inserts the keys it needs.
 
@@ -133,7 +129,7 @@ Five runnable examples in [`examples/`](examples/) use the production autoload a
 
 ## Quality Status
 
-PHPStan level `max` (no baseline, no ignored errors) over `src`, `tests`, `scripts` and `examples`; PHP-CS-Fixer (`@PER-CS3x0`, non-risky) dry-run formatting check; unit tests; integration tests on a real MariaDB with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) on PHP 8.4 (latest and lowest dependencies), PHP 8.5 (latest) and PHP 8.6 (latest). Release target: `1.0.0-rc.1` (Release Candidate); Publication State at qualification: `unpublished`.
+PHPStan level `max` (no baseline, no ignored errors) over `src`, `tests`, `scripts` and `examples`; PHP-CS-Fixer (`@PER-CS3x0`, non-risky) dry-run formatting check; unit tests; integration tests on a real MariaDB with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) on PHP 8.4 (latest and lowest dependencies), PHP 8.5 (latest) and PHP 8.6 (latest). Current published pre-release: `1.0.0-rc.1` (Release Candidate on [Packagist](https://packagist.org/packages/maatify/php-settings); no Stable release is published yet).
 
 ## Development
 
@@ -165,7 +161,7 @@ In a qualifying local run, execute the vendor-independent PHP runtime security g
 
 `.github/workflows/ci.yml` (standalone, pinned actions, pinned checksum-verified Composer 2.11.4, least privilege) runs the same entry points across 7 jobs: `Quality` (PHP 8.4 latest on effective actual PHP platform: security floor guard, strict validate, resolve, actual platform check, `composer audit --no-interaction --abandoned=fail`, `composer check:static` including formatting), `Workflow lint`, four `Tests` lanes on PHP 8.4 (latest and lowest dependencies), PHP 8.5 (latest) and PHP 8.6 (latest) (each running the PHP security guard first, then strict validate, resolution, actual platform check, audit, PHPStan max, Unit, Integration, Consumer Verification Harness and example smoke run), and the stable `Package CI gate` that branch protection should require.
 
-Release-artifact mechanical verification is also available via the manual [Release Artifact Verification workflow](.github/workflows/release-artifact-verification.yml) (`workflow_dispatch`) for an exact candidate SHA and target, checking out that exact SHA, verifying its Git blobs, running the same `scripts/verify-release-artifact.php` command as local verification, and uploading the complete JSON evidence as a workflow artifact (`rav-evidence-<target>-<sha>`). Mechanical RAV does not perform Lead semantic review or grant release qualification; PAV (`scripts/verify-published-artifact.php`) runs only after external publication, evaluates distribution integrity rather than Publication State, rejects `source` fallback, and does not replace the Consumer Verification Harness.
+Release-artifact mechanical verification is also available via the manual [Release Artifact Verification workflow](.github/workflows/release-artifact-verification.yml) (`workflow_dispatch`) for an exact candidate SHA and target, checking out that exact SHA, verifying its Git blobs, running the same `scripts/verify-release-artifact.php` command as local verification, and uploading the complete JSON evidence as a workflow artifact (`rav-evidence-<target>-<sha>`). Mechanical RAV does not perform Lead semantic review or grant release qualification; PAV (`scripts/verify-published-artifact.php`) runs only after external publication, evaluates distribution integrity rather than Publication State, rejects `source` fallback, and does not replace the Consumer Verification Harness. Historical RAV and PAV evidence stays bound to its exact qualified SHA; running RAV for a future release applies to a newly prepared candidate target rather than live post-publication documentation on `main`.
 
 ## License
 

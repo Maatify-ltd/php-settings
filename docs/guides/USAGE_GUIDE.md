@@ -1,6 +1,6 @@
 # Usage Guide
 
-How to use `maatify/php-settings` from an application. The stable contract is the [Package Reference](../../SETTINGS_PACKAGE_REFERENCE.md); this guide shows the workflows. This artifact targets the release candidate `1.0.0-rc.1` (Publication State at qualification: `1.0.0-rc.1` is `unpublished`; only the `dev-main` development branch reference is exposed on Packagist at qualification, with no published SemVer release or Stable support line).
+How to use `maatify/php-settings` from an application. The stable contract is the [Package Reference](../../SETTINGS_PACKAGE_REFERENCE.md); this guide shows the workflows. `1.0.0-rc.1` is published on [Packagist](https://packagist.org/packages/maatify/php-settings) as a Release Candidate (pre-release; no Stable release or Stable support line is established).
 
 ## When to use this package
 
