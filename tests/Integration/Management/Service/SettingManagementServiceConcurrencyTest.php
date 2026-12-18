@@ -244,6 +244,10 @@ final class SettingManagementServiceConcurrencyTest extends MariaDbTestCase
 
         // Session A begins an outer caller-owned transaction and establishes an older RR snapshot
         // before Session B commits its update to 'rr_noop_key'.
+        $commandRepo = null;
+        $writeInvoked = false;
+        $firstFailure = null;
+
         $sessionA->beginTransaction();
         try {
             $snapshotStmt = $sessionA->prepare('SELECT `setting_value` FROM `maa_settings_settings` WHERE `setting_key` = :key');
@@ -269,6 +273,7 @@ final class SettingManagementServiceConcurrencyTest extends MariaDbTestCase
             $queryRepo = new PdoSettingQueryRepository($sessionA);
             $service = new SettingManagementService($commandRepo, $queryRepo);
 
+            $writeInvoked = true;
             $service->updateValue(new UpdateSettingValueCommand('rr_noop_key', '1'));
 
             $settlement = $commandRepo->lastSettlement();
@@ -279,10 +284,32 @@ final class SettingManagementServiceConcurrencyTest extends MariaDbTestCase
             self::assertTrue($sessionA->inTransaction());
 
             $sessionA->commit();
+        } catch (\Throwable $failure) {
+            $firstFailure = $failure;
+
+            throw $failure;
         } finally {
-            if ($sessionA->inTransaction()) {
-                $sessionA->rollBack();
+            $canRollback = ! $writeInvoked;
+            if ($writeInvoked && $commandRepo !== null) {
+                $receipt = $commandRepo->lastSettlement();
+                $canRollback = $receipt instanceof TransactionAttemptSettlementDTO
+                    && $receipt->hostAction !== TransactionAttemptHostActionEnum::StopAndReconcileConnection;
             }
+
+            if ($canRollback) {
+                try {
+                    if ($sessionA->inTransaction()) {
+                        $sessionA->rollBack();
+                    }
+                } catch (\Throwable $cleanupFailure) {
+                    if ($firstFailure === null) {
+                        throw $cleanupFailure;
+                    }
+                }
+            }
+
+            // Retire write connection references without SQL before tearDown() runs DROP TABLE.
+            unset($service, $commandRepo, $queryRepo, $sessionA);
         }
 
         // Verify current persisted state from a fresh observer (never from Session A's old snapshot).

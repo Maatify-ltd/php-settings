@@ -129,6 +129,7 @@ $schema = getcwd() . '/vendor/maatify/php-settings/schema/settings.sql';
 check(is_file($schema), 'schema/settings.sql is not shipped in the installed artifact');
 
 $fixturePdo->exec('DROP TABLE IF EXISTS `maa_settings_settings`');
+$firstFailure = null;
 try {
     $fixturePdo->exec((string) file_get_contents($schema));
 
@@ -287,9 +288,23 @@ try {
 
     // Shipped test double.
     check(InMemorySettingValueService::make(['page_size' => '5'])->getInt('page_size') === 5, 'in-memory double');
+} catch (\Throwable $failure) {
+    $firstFailure = $failure;
+
+    throw $failure;
 } finally {
-    // Cleanup runs on the independent guarded fixture connection, never on $pdo.
-    $fixturePdo->exec('DROP TABLE IF EXISTS `maa_settings_settings`');
+    // Release all write PDO and repository references without issuing SQL or blind rollback on $pdo,
+    // so any uncommitted locks are dropped before independent fixture teardown runs.
+    unset($admin, $values, $commandRepository, $queryRepository, $pdo);
+
+    // Cleanup runs on the independent guarded fixture connection and never masks the first failure.
+    try {
+        $fixturePdo->exec('DROP TABLE IF EXISTS `maa_settings_settings`');
+    } catch (\Throwable $cleanupFailure) {
+        if ($firstFailure === null) {
+            throw $cleanupFailure;
+        }
+    }
 }
 
 echo 'Consumer harness passed.' . PHP_EOL;
