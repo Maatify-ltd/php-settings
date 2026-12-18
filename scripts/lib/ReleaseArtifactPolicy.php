@@ -278,24 +278,22 @@ final class ReleaseArtifactPolicy
             2 => ['pipe', 'w'],
         ];
 
-        /** @var array<int, resource> $pipes */
         $pipes = [];
         $process = proc_open($command, $descriptors, $pipes, $cwd, $env);
-        if (!is_resource($process)) {
+        $stdinPipe = self::pipe($pipes, 0);
+        $stdoutPipe = self::pipe($pipes, 1);
+        $stderrPipe = self::pipe($pipes, 2);
+        if (!is_resource($process) || !is_resource($stdoutPipe) || !is_resource($stderrPipe)) {
             throw new RuntimeException('Failed to start subprocess: ' . implode(' ', $command));
         }
 
-        if (isset($pipes[0]) && is_resource($pipes[0])) {
-            fclose($pipes[0]);
+        if (is_resource($stdinPipe)) {
+            fclose($stdinPipe);
         }
-        $stdout = isset($pipes[1]) && is_resource($pipes[1]) ? stream_get_contents($pipes[1]) : '';
-        $stderr = isset($pipes[2]) && is_resource($pipes[2]) ? stream_get_contents($pipes[2]) : '';
-        if (isset($pipes[1]) && is_resource($pipes[1])) {
-            fclose($pipes[1]);
-        }
-        if (isset($pipes[2]) && is_resource($pipes[2])) {
-            fclose($pipes[2]);
-        }
+        $stdout = stream_get_contents($stdoutPipe);
+        $stderr = stream_get_contents($stderrPipe);
+        fclose($stdoutPipe);
+        fclose($stderrPipe);
 
         $exitCode = proc_close($process);
 
@@ -304,6 +302,14 @@ final class ReleaseArtifactPolicy
             'stdout' => $stdout === false ? '' : $stdout,
             'stderr' => $stderr === false ? '' : $stderr,
         ];
+    }
+
+    /** @return resource|null */
+    private static function pipe(mixed $pipes, int $index): mixed
+    {
+        $pipe = is_array($pipes) ? ($pipes[$index] ?? null) : null;
+
+        return is_resource($pipe) ? $pipe : null;
     }
 
     public static function createTempDir(string $prefix): string
